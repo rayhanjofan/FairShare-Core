@@ -4891,3 +4891,185 @@ textarea,
     font-size: 9px;
   }
 }
+
+/* ==========================================================================
+   LIGHT & DARK MODE THEME TOKENS — FAKTOR WEI & DASHBOARD TASK LIST (WCAG AA)
+   ========================================================================== */
+:root {
+  /* Faktor WEI */
+  --factor-label-text: #475569;
+  --factor-value-text: #1e1b4b;
+  --factor-track-bg: #ebe8fa;
+  --factor-callout-bg: #f2effe;
+  --factor-callout-border: #d5cbff;
+  --factor-callout-icon: #5b46e8;
+  --factor-callout-text: #2e2559;
+  --help-dot-border: #d8d6ec;
+  --help-dot-text: #595d7a;
+
+  /* Task List Hierarchy */
+  --task-divider: #ececf5;
+  --task-square-bg: #eeebff;
+  --task-square-color: #5b46e8;
+  --task-title-text: #181a30;
+  --task-meta-text: #4f5770;
+  --task-percent-text: #5b46e8;
+
+  /* Semantic Task Status Badges (Light Mode) */
+  --task-todo-bg: #f0edff;
+  --task-todo-text: #3b2d7a;
+  --task-todo-border: #d4c9f7;
+
+  --task-progress-bg: #e6f2ff;
+  --task-progress-text: #144880;
+  --task-progress-border: #b8d7f9;
+
+  --task-review-bg: #fef3db;
+  --task-review-text: #7c4607;
+  --task-review-border: #f4d38d;
+
+  --task-done-bg: #e4f7ef;
+  --task-done-text: #0e5e41;
+  --task-done-border: #aee3cc;
+}
+
+:root[data-theme="dark"] {
+  /* Faktor WEI */
+  --factor-label-text: #aeb5d2;
+  --factor-value-text: #f1f5f9;
+  --factor-track-bg: rgba(255, 255, 255, 0.09);
+  --factor-callout-bg: #231e3d;
+  --factor-callout-border: #4a3f7a;
+  --factor-callout-icon: #a99cff;
+  --factor-callout-text: #e6e3f8;
+  --help-dot-border: rgba(255, 255, 255, 0.18);
+  --help-dot-text: #b4bcda;
+
+  /* Task List Hierarchy */
+  --task-divider: rgba(255, 255, 255, 0.08);
+  --task-square-bg: rgba(139, 124, 255, 0.16);
+  --task-square-color: #b4a7ff;
+  --task-title-text: #f4f6ff;
+  --task-meta-text: #a5aecb;
+  --task-percent-text: #a99cff;
+
+  /* Semantic Task Status Badges (Dark Mode) */
+  --task-todo-bg: #26233d;
+  --task-todo-text: #dcd5ff;
+  --task-todo-border: #48416e;
+
+  --task-progress-bg: #182b47;
+  --task-progress-text: #93c5fd;
+  --task-progress-border: #2c4c7a;
+
+  --task-review-bg: #362814;
+  --task-review-text: #fcd34d;
+  --task-review-border: #634a1f;
+
+  --task-done-bg: #133128;
+  --task-done-text: #6ee7b7;
+  --task-done-border: #245c4a;
+}
+
+/* Faktor WEI theme-aware rules */
+.factor-panel .help-dot {
+  border-color: var(--help-dot-border);
+  color: var(--help-dot-text);
+}
+.factor-panel .factor-head span {
+  color: var(--factor-label-text);
+  font-weight: 500;
+}
+.factor-panel .factor-head b {
+  color: var(--factor-value-text);
+  font-weight: 700;
+}
+.factor-panel .factor-track {
+  background: var(--factor-track-bg);
+}
+.factor-panel .factor-callout {
+  background: var(--factor-callout-bg);
+  border: 1px solid var(--factor-callout-border);
+}
+.factor-panel .factor-callout > span {
+  color: var(--factor-callout-icon);
+  flex-shrink: 0;
+  line-height: 1.5;
+}
+.factor-panel .factor-callout p {
+  color: var(--factor-callout-text);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+/* Dashboard Task List theme-aware rules */
+.task-list .task-line {
+  border-top-color: var(--task-divider);
+}
+.task-list .task-square {
+  background: var(--task-square-bg);
+  color: var(--task-square-color);
+  font-weight: 700;
+}
+.task-list .task-square--done {
+  background: var(--task-done-bg);
+  color: var(--task-done-text);
+}
+.task-list .task-info b {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--task-title-text);
+}
+.task-list .task-info small {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--task-meta-text);
+  margin-top: 3px;
+}
+.task-list .task-state {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  background: var(--task-todo-bg);
+  color: var(--task-todo-text);
+  border: 1px solid var(--task-todo-border);
+}
+.task-list .task-state--todo {
+  background: var(--task-todo-bg);
+  color: var(--task-todo-text);
+  border-color: var(--task-todo-border);
+}
+.task-list .task-state--in_progress {
+  background: var(--task-progress-bg);
+  color: var(--task-progress-text);
+  border-color: var(--task-progress-border);
+}
+.task-list .task-state--review {
+  background: var(--task-review-bg);
+  color: var(--task-review-text);
+  border-color: var(--task-review-border);
+}
+.task-list .task-state--done {
+  background: var(--task-done-bg);
+  color: var(--task-done-text);
+  border-color: var(--task-done-border);
+}
+.task-list .task-percent {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--task-percent-text);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 720px) {
+  .task-list .task-state {
+    font-size: 10px;
+    padding: 3px 8px;
+  }
+}

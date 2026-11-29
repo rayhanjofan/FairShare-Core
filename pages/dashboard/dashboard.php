@@ -680,14 +680,14 @@ echo '<section class="welcome-banner">
         <div class="factor-item">
             <div class="factor-head">
                 <span title="Jumlah event telemetri valid (filter sama dengan WEI) dalam 7 hari terakhir. Skala tampilan: 5 event = bar penuh.">Volume aktivitas</span>
-                <b style="color: #ffffff !important;"><?= $factorValidEvents ?> event</b>
+                <b><?= $factorValidEvents ?> event</b>
             </div>
             <div class="factor-track"><span style="width:<?= $factorVolumePct ?>%"></span></div>
         </div>
         <div class="factor-item">
             <div class="factor-head">
                 <span title="Jumlah hari (WIB) yang memiliki minimal satu event telemetri valid dari 7 hari terakhir.">Konsistensi temporal</span>
-                <b style="color: #ffffff !important;"><?= $factorActiveDays ?>/7 hari · <?= $factorConsistencyPct ?>%</b>
+                <b><?= $factorActiveDays ?>/7 hari · <?= $factorConsistencyPct ?>%</b>
             </div>
             <div class="factor-track">
                 <span style="width:<?= $factorConsistencyPct ?>%;background:#55b7c5"></span>
@@ -696,15 +696,15 @@ echo '<section class="welcome-banner">
         <div class="factor-item">
             <div class="factor-head">
                 <span>Tugas terselesaikan</span>
-                <b style="color: #ffffff !important;"><?= $teacher ? number_format($classCompletion, 0) : number_format($teamProgressPct, 0) ?>%</b>
+                <b><?= $teacher ? number_format($classCompletion, 0) : number_format($teamProgressPct, 0) ?>%</b>
             </div>
             <div class="factor-track">
                 <span style="width:<?= $teacher ? min(100, $classCompletion) : min(100, $teamProgressPct) ?>%;background:#e8ac54"></span>
             </div>
         </div>
-        <div class="factor-callout" style="background: rgba(120, 104, 255, 0.12) !important; border: 1px solid rgba(120, 104, 255, 0.3);">
-            <span style="color: #a29bfe !important;">✦</span>
-            <p style="color: #e2e8f0 !important;">Indikator WEI mencerminkan proporsi kontribusi aktivitas kolaboratif yang berhasil dikumpulkan dan divalidasi FairShare terhadap tugas berbobot kelompok, bukan evaluasi kualitas akademik otomatis.</p>
+        <div class="factor-callout">
+            <span aria-hidden="true">✦</span>
+            <p>Indikator WEI mencerminkan proporsi kontribusi aktivitas kolaboratif yang berhasil dikumpulkan dan divalidasi FairShare terhadap tugas berbobot kelompok, bukan evaluasi kualitas akademik otomatis.</p>
         </div>
     </section>
 </div>
@@ -807,7 +807,9 @@ echo '<section class="welcome-banner">
                 <div class="task-list">
                     <?php foreach (array_slice($sortedTasks, 0, 5) as $t): ?>
                         <?php
-                            $pct = match ($t['status_db'] ?? 'todo') {
+                            $rawStatusDb = strtolower((string) ($t['status_db'] ?? 'todo'));
+                            $statusKey = in_array($rawStatusDb, ['todo', 'in_progress', 'review', 'done'], true) ? $rawStatusDb : 'todo';
+                            $pct = match ($statusKey) {
                                 'done'        => 100,
                                 'review'      => 75,
                                 'in_progress' => 50,
@@ -815,13 +817,13 @@ echo '<section class="welcome-banner">
                             };
                         ?>
                         <div class="task-line">
-                            <span class="task-square"><?= ($t['status'] ?? '') === 'Selesai' ? '✓' : '↗' ?></span>
+                            <span class="task-square task-square--<?= e($statusKey) ?>" aria-hidden="true"><?= $statusKey === 'done' ? '✓' : '↗' ?></span>
                             <div class="task-info">
-                                <b style="color: #ffffff !important;"><?= e($t['title']) ?></b>
-                                <small style="color: #94a3b8 !important;"><?= e($t['group_name'] ?? 'Kelompok') ?> · Tenggat <?= e($t['due_date'] ?? 'Belum ditentukan') ?></small>
+                                <b><?= e($t['title']) ?></b>
+                                <small><?= e($t['group_name'] ?? 'Kelompok') ?> · Tenggat <?= e($t['due_date'] ?? 'Belum ditentukan') ?></small>
                             </div>
-                            <span class="task-state" style="background: rgba(255, 255, 255, 0.08) !important; color: #cbd5e1 !important; border: 1px solid rgba(255, 255, 255, 0.12); padding: 4px 10px; border-radius: 20px; font-size: 11px;"><?= e($t['status']) ?></span>
-                            <div class="task-percent" style="color: #a29bfe !important; font-weight: bold;"><?= $pct ?>%</div>
+                            <span class="task-state task-state--<?= e($statusKey) ?>"><?= e($t['status']) ?></span>
+                            <div class="task-percent"><?= $pct ?>%</div>
                         </div>
                     <?php endforeach; ?>
                 </div>
