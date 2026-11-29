@@ -43,7 +43,7 @@ it("Sidebar Dosen contains 'Dashboard' (dashboard.php)", str_contains($teacherHt
 it("Sidebar Dosen contains 'Kelas Saya' (classes.php)", str_contains($teacherHtml, 'href="classes.php"') && str_contains($teacherHtml, 'Kelas Saya'));
 it("Sidebar Dosen contains 'Tim & Kelompok' (teams.php)", str_contains($teacherHtml, 'href="teams.php"') && str_contains($teacherHtml, 'Tim & Kelompok'));
 it("Sidebar Dosen contains 'WBS & Tugas' (tasks.php)", str_contains($teacherHtml, 'href="tasks.php"') && str_contains($teacherHtml, 'WBS & Tugas'));
-it("Sidebar Dosen contains 'Integrasi' (integrations.php)", str_contains($teacherHtml, 'href="integrations.php"') && str_contains($teacherHtml, 'Integrasi'));
+it("Sidebar Dosen DOES NOT have 'Integrasi' (integrations.php) in sidebar", !preg_match('/<aside class="sidebar"[\s\S]*?href="integrations\.php"[\s\S]*?<\/aside>/', $teacherHtml));
 it("Sidebar Dosen contains section 'MONITORING'", str_contains($teacherHtml, 'MONITORING'));
 it("Sidebar Dosen contains 'Monitoring & Audit' (classroom.php)", str_contains($teacherHtml, 'href="classroom.php"') && str_contains($teacherHtml, 'Monitoring & Audit'));
 it("Sidebar Dosen DOES NOT have 'Pengaturan' in nav", !preg_match('/<nav class="nav">[\s\S]*?href="settings\.php"[\s\S]*?<\/nav>/', $teacherHtml));
@@ -55,6 +55,7 @@ it("Profile popup preserves role badge 'Dosen'", str_contains($teacherHtml, 'cla
 it("Profile popup preserves 'Manage account' link", str_contains($teacherHtml, 'href="settings.php#akun"'));
 it("Profile popup preserves 'Activity' link", str_contains($teacherHtml, 'href="audit.php"'));
 it("Profile popup preserves 'Pengaturan' link", str_contains($teacherHtml, 'href="settings.php#preferensi"'));
+it("Profile popup for Dosen contains 'Koneksi' link (integrations.php)", (bool) preg_match('/<nav class="profile-nav">[\s\S]*?<a class="profile-item"[^>]*href="integrations\.php"[^>]*>[\s\S]*?<span>Koneksi<\/span>[\s\S]*?<\/a>[\s\S]*?<\/nav>/', $teacherHtml));
 it("Profile popup preserves 'Mode gelap' toggle", str_contains($teacherHtml, 'data-theme-toggle'));
 it("Profile popup preserves 'Keluar' logout link", str_contains($teacherHtml, 'href="logout.php"'));
 
@@ -82,12 +83,13 @@ it("Sidebar Mahasiswa contains 'Kelas Saya' (classes.php)", str_contains($studen
 it("Sidebar Mahasiswa contains 'Tim & Kelompok' (teams.php)", str_contains($studentHtml, 'href="teams.php"') && str_contains($studentHtml, 'Tim & Kelompok'));
 it("Sidebar Mahasiswa contains 'WBS & Tugas' (tasks.php)", str_contains($studentHtml, 'href="tasks.php"') && str_contains($studentHtml, 'WBS & Tugas'));
 it("Sidebar Mahasiswa contains 'Kontribusi Saya' (contributions.php)", str_contains($studentHtml, 'href="contributions.php"') && str_contains($studentHtml, 'Kontribusi Saya'));
-it("Sidebar Mahasiswa contains 'Integrasi' (integrations.php)", str_contains($studentHtml, 'href="integrations.php"') && str_contains($studentHtml, 'Integrasi'));
+it("Sidebar Mahasiswa DOES NOT have 'Integrasi' (integrations.php) in sidebar", !preg_match('/<aside class="sidebar"[\s\S]*?href="integrations\.php"[\s\S]*?<\/aside>/', $studentHtml));
 it("Sidebar Mahasiswa contains section 'ANALISIS'", str_contains($studentHtml, 'ANALISIS'));
 it("Sidebar Mahasiswa contains 'Audit & Kontribusi' (audit.php)", str_contains($studentHtml, 'href="audit.php"') && str_contains($studentHtml, 'Audit & Kontribusi'));
 it("Sidebar Mahasiswa DOES NOT have 'Pengaturan' in nav", !preg_match('/<nav class="nav">[\s\S]*?href="settings\.php"[\s\S]*?<\/nav>/', $studentHtml));
 it("Profile popup preserves role badge 'Mahasiswa'", str_contains($studentHtml, 'class="profile-role-badge">Mahasiswa'));
 it("Profile popup for student routes Activity to contributions.php", str_contains($studentHtml, 'href="contributions.php"'));
+it("Profile popup for Mahasiswa contains 'Koneksi' link (integrations.php)", (bool) preg_match('/<nav class="profile-nav">[\s\S]*?<a class="profile-item"[^>]*href="integrations\.php"[^>]*>[\s\S]*?<span>Koneksi<\/span>[\s\S]*?<\/a>[\s\S]*?<\/nav>/', $studentHtml));
 
 
 // ------------------------------------------------------------
@@ -162,19 +164,25 @@ it("Quick Action for Student DOES NOT show 'Buat Tugas'", !str_contains($qaStude
 // TEST 5: CLASSES & INTEGRATIONS FILE CONTENTS CHECK
 // ------------------------------------------------------------
 echo "\n--- TEST 5: Classes & Integrations Code Verification ---\n";
-$classesContent = file_get_contents(__DIR__ . '/../classes.php');
-it("classes.php checks role before create_class", str_contains($classesContent, "if (!\$teacher)") && str_contains($classesContent, "Hanya dosen yang dapat membuat kelas"));
-it("classes.php checks role before join_class", str_contains($classesContent, "if (\$teacher)") && str_contains($classesContent, "Dosen tidak dapat bergabung ke kelas mahasiswa"));
-it("classes.php shows Buat Kelas button for teacher", str_contains($classesContent, '＋ Buat Kelas'));
-it("classes.php shows Gabung Kelas button for student", str_contains($classesContent, '＋ Gabung Kelas'));
-it("classes.php has auto-open modal script for ?modal=create and ?modal=join", str_contains($classesContent, "modalParam === 'create'") && str_contains($classesContent, "modalParam === 'join'"));
+$classesProxyContent = file_get_contents(__DIR__ . '/../classes.php');
+it("root classes.php proxies to pages/classroom/classes.php", str_contains($classesProxyContent, '/pages/classroom/classes.php'));
 
-$integrationsContent = file_get_contents(__DIR__ . '/../integrations.php');
-it("integrations.php has Google Account section", str_contains($integrationsContent, 'Google Account') && str_contains($integrationsContent, 'Google Drive Activity API'));
-it("integrations.php has GitHub Account & Repository section", str_contains($integrationsContent, 'GitHub Account & Repository Integration'));
-it("integrations.php contains save_github action handler", str_contains($integrationsContent, "\$postAction === 'save_github'"));
-it("integrations.php contains disconnect_github action handler", str_contains($integrationsContent, "\$postAction === 'disconnect_github'"));
-it("integrations.php explicitly states Webhook/API sync status", str_contains($integrationsContent, 'WEBHOOK / API GLOBAL') && str_contains($integrationsContent, 'Belum Aktif'));
+$classesContent = file_get_contents(__DIR__ . '/../pages/classroom/classes.php');
+it("pages/classroom/classes.php checks role before create_class", str_contains($classesContent, "if (!\$teacher)") && str_contains($classesContent, "Hanya dosen yang dapat membuat kelas"));
+it("pages/classroom/classes.php checks role before join_class", str_contains($classesContent, "if (\$teacher)") && str_contains($classesContent, "Dosen tidak dapat bergabung ke kelas mahasiswa"));
+it("pages/classroom/classes.php shows Buat Kelas button for teacher", str_contains($classesContent, '＋ Buat Kelas'));
+it("pages/classroom/classes.php shows Gabung Kelas button for student", str_contains($classesContent, '＋ Gabung Kelas'));
+it("pages/classroom/classes.php has auto-open modal script for ?modal=create and ?modal=join", str_contains($classesContent, "modalParam === 'create'") && str_contains($classesContent, "modalParam === 'join'"));
+
+$integrationsProxyContent = file_get_contents(__DIR__ . '/../integrations.php');
+it("root integrations.php proxies to pages/settings/integrations.php", str_contains($integrationsProxyContent, '/pages/settings/integrations.php'));
+
+$integrationsContent = file_get_contents(__DIR__ . '/../pages/settings/integrations.php');
+it("pages/settings/integrations.php has Koneksi Akun Google section", str_contains($integrationsContent, 'Koneksi Akun Google') && str_contains($integrationsContent, 'Google Drive Activity API'));
+it("pages/settings/integrations.php has Koneksi Akun GitHub & repository section", str_contains($integrationsContent, 'Koneksi Akun GitHub') && str_contains($integrationsContent, 'INTEGRASI REPOSITORY'));
+it("pages/settings/integrations.php contains save_github action handler", str_contains($integrationsContent, "\$postAction === 'save_github'"));
+it("pages/settings/integrations.php contains disconnect_github action handler", str_contains($integrationsContent, "\$postAction === 'disconnect_github'"));
+it("pages/settings/integrations.php explicitly states Webhook/API sync status", str_contains($integrationsContent, 'WEBHOOK / API GLOBAL') && str_contains($integrationsContent, 'Belum Aktif'));
 
 
 // ------------------------------------------------------------
