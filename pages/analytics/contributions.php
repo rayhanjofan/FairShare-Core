@@ -18,6 +18,9 @@ $rejectedCount = 0;
 $manualCount = 0;
 $totalRawDelta = 0.0;
 $totalFilteredDelta = 0.0;
+$totalEvents = count($items);
+$weiEligibleEvents = 0;
+$weiFilteredDelta = 0.0;
 
 // Ambil metrik teragregasi dari view resmi v_team_contribution_summary jika terdaftar di kelompok
 $primaryGroup = $groups[0] ?? null;
@@ -34,6 +37,9 @@ if ($dbContrib) {
     $manualCount = (int) $dbContrib['manual_test_events'];
     $totalRawDelta = (float) $dbContrib['total_raw_delta'];
     $totalFilteredDelta = (float) $dbContrib['total_filtered_delta'];
+    $totalEvents = (int) ($dbContrib['total_events'] ?? 0);
+    $weiEligibleEvents = (int) ($dbContrib['wei_eligible_events'] ?? 0);
+    $weiFilteredDelta = (float) ($dbContrib['wei_filtered_delta'] ?? 0.0);
 } else {
     // Fallback: hitung dari log telemetri jika belum memiliki record di view
     foreach ($items as $item) {
@@ -240,7 +246,7 @@ page_heading(
     <div class="panel-heading">
         <div>
             <div class="panel-title">Riwayat Kontribusi & Validasi Telemetri</div>
-            <div class="panel-sub">Transparansi status validasi, Raw Delta, dan Filtered Delta dari PostgreSQL/Supabase</div>
+            <div class="panel-sub">Aktivitas keseluruhan: <?= $totalEvents ?> event, <?= number_format($totalFilteredDelta, 2) ?> filtered delta. Memenuhi syarat WEI: <?= $weiEligibleEvents ?> event, <?= number_format($weiFilteredDelta, 2) ?> filtered delta.</div>
         </div>
         <form class="search-form" method="get">
             <input name="q" value="<?= e($q) ?>" placeholder="Cari aktivitas atau sumber...">

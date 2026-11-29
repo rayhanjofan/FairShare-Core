@@ -59,6 +59,8 @@ foreach ($teams as $t) {
 
         $rawDelta = (float) ($c['total_raw_delta'] ?? 0.0);
         $filteredDelta = (float) ($c['total_filtered_delta'] ?? 0.0);
+        $weiEligibleEvents = (int) ($c['wei_eligible_events'] ?? 0);
+        $weiFilteredDelta = (float) ($c['wei_filtered_delta'] ?? 0.0);
 
         $weiVal = $w !== null ? (float) $w['wei_percentage'] : 0.0;
         $dataStatus = $w['data_status'] ?? 'Belum Cukup Data';
@@ -82,6 +84,8 @@ foreach ($teams as $t) {
             'rejected_events' => $rejectedEvents,
             'raw_delta'       => $rawDelta,
             'filtered_delta'  => $filteredDelta,
+            'wei_eligible_events' => $weiEligibleEvents,
+            'wei_filtered_delta' => $weiFilteredDelta,
             'wei_val'         => $statusInfo['has_valid_data'] ? $weiVal : null,
             'wei_formatted'   => $statusInfo['has_valid_data'] ? number_format($weiVal, 1) . '%' : '—',
             'status_label'    => $statusInfo['label'],
@@ -111,7 +115,9 @@ if (($_GET['export'] ?? '') === 'csv') {
         'Event Pending',
         'Event Ditolak',
         'Raw Delta',
-        'Filtered Delta',
+        'Filtered Delta Keseluruhan',
+        'Event Memenuhi Syarat WEI',
+        'Filtered Delta WEI',
         'Indikator WEI',
         'Status Data',
         'Progres Tugas Tim',
@@ -132,6 +138,8 @@ if (($_GET['export'] ?? '') === 'csv') {
             $r['rejected_events'],
             number_format($r['raw_delta'], 2),
             number_format($r['filtered_delta'], 2),
+            $r['wei_eligible_events'],
+            number_format($r['wei_filtered_delta'], 2),
             $r['wei_formatted'],
             $r['status_label'],
             $r['team_task_done'],
@@ -218,7 +226,8 @@ if ($teacher) {
                         <th>Peran</th>
                         <th>Event Valid / Total</th>
                         <th>Raw Delta</th>
-                        <th>Filtered Delta</th>
+        <th>Filtered Delta Keseluruhan</th>
+        <th>Filtered Delta WEI</th>
                         <th>Indikator WEI</th>
                         <th>Status Data</th>
                         <th>Progres Tim</th>
@@ -247,6 +256,7 @@ if ($teacher) {
                             </td>
                             <td><?= number_format($r['raw_delta'], 2) ?></td>
                             <td><b><?= number_format($r['filtered_delta'], 2) ?></b></td>
+                            <td><b><?= number_format($r['wei_filtered_delta'], 2) ?></b><div style="font-size:10px; color:#64748b;"><?= $r['wei_eligible_events'] ?> event memenuhi syarat</div></td>
                             <td>
                                 <?php if ($r['has_sufficient'] && $r['wei_val'] !== null): ?>
                                     <div style="display:flex; align-items:center; gap:6px;">

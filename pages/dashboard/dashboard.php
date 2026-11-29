@@ -204,6 +204,9 @@ if ($teacher) {
     $myContribution = $primaryGroupId !== '' ? fs_get_user_team_contribution($primaryGroupId, $userId, $pdo) : null;
     $myRawDelta = (float) ($myContribution['total_raw_delta'] ?? 0.0);
     $myFilteredDelta = (float) ($myContribution['total_filtered_delta'] ?? 0.0);
+    $myTotalEvents = (int) ($myContribution['total_events'] ?? 0);
+    $myWeiEligibleEvents = (int) ($myContribution['wei_eligible_events'] ?? 0);
+    $myWeiFilteredDelta = (float) ($myContribution['wei_filtered_delta'] ?? 0.0);
     $myValidEvents = (int) ($myContribution['valid_events'] ?? 0);
     $myPendingEvents = (int) ($myContribution['pending_events'] ?? 0);
     $myRejectedEvents = (int) ($myContribution['rejected_events'] ?? 0);
@@ -582,12 +585,14 @@ echo '<section class="welcome-banner">
 
         <article class="stat-card">
             <div class="stat-top">
-                <span class="stat-label">FILTERED DELTA PRIBADI</span>
+                <span class="stat-label">AKTIVITAS KESELURUHAN</span>
                 <span class="stat-icon orange">⚖️</span>
             </div>
-            <div class="stat-number"><?= number_format($myFilteredDelta, 2) ?></div>
+            <div class="stat-number"><?= number_format($myFilteredDelta, 2) ?> <small>filtered delta</small></div>
             <div class="stat-foot">
-                <span class="pill orange-pill"><?= $myValidEvents ?> event valid</span>
+                <span class="pill orange-pill"><?= $myTotalEvents ?> event keseluruhan · <?= $myWeiEligibleEvents ?> memenuhi syarat WEI</span>
+                <span class="muted"><?= $myValidEvents ?> event valid</span>
+                <span class="muted">WEI: <?= number_format($myWeiFilteredDelta, 2) ?> filtered delta</span>
                 <span class="muted">Raw: <?= number_format($myRawDelta, 2) ?></span>
             </div>
         </article>

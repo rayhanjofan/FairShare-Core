@@ -93,6 +93,7 @@ page_heading(
             <span class="stat-icon violet">◈</span>
         </div>
         <div class="stat-number"><?= number_format((float) $analytics['total_filtered_delta'], 2) ?></div>
+        <div class="stat-foot">Filtered delta aktivitas keseluruhan · WEI: <?= number_format((float) $analytics['wei_filtered_delta'], 2) ?></div>
         <div class="stat-foot">
             <span class="pill purple">Skor Valid</span>
             <span class="muted">Raw: <?= number_format((float) $analytics['total_raw_delta'], 2) ?></span>
@@ -101,12 +102,13 @@ page_heading(
 
     <article class="stat-card">
         <div class="stat-top">
-            <span class="stat-label">EVENT VALID / TOTAL</span>
+            <span class="stat-label">EVENT VALID / TOTAL KESELURUHAN</span>
             <span class="stat-icon orange">⌁</span>
         </div>
         <div class="stat-number"><?= (int) $analytics['total_valid_events'] ?><small> / <?= (int) $analytics['total_events'] ?></small></div>
         <div class="stat-foot">
             <span class="pill orange-pill"><?= (int) $analytics['total_pending_events'] ?> pending · <?= (int) $analytics['total_rejected_events'] ?> ditolak</span>
+            <span class="muted"><?= (int) $analytics['wei_eligible_events'] ?> event memenuhi syarat WEI</span>
             <span class="muted">telemetry</span>
         </div>
     </article>
@@ -159,7 +161,8 @@ page_heading(
                         <th>Google Docs</th>
                         <th>GitHub</th>
                         <th>Raw Delta</th>
-                        <th>Filtered Delta</th>
+                        <th>Filtered Delta Keseluruhan</th>
+                        <th>Filtered Delta WEI</th>
                         <th>Aktivitas Valid</th>
                         <th>Indikator WEI</th>
                         <th>Status Aktivitas</th>
@@ -186,6 +189,7 @@ page_heading(
                             <td><?= (int) $m['github_events'] ?></td>
                             <td><?= number_format((float) $m['total_raw_delta'], 2) ?></td>
                             <td><b><?= number_format((float) $m['total_filtered_delta'], 2) ?></b></td>
+                            <td><b><?= number_format((float) $m['wei_filtered_delta'], 2) ?></b><br><small><?= (int) $m['wei_eligible_events'] ?> event memenuhi syarat</small></td>
                             <td>
                                 <?php if ($m['valid_events'] > 0): ?>
                                     <span style="color:#10b981; font-weight:700;">✓ <?= (int) $m['valid_events'] ?></span>
