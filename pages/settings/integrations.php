@@ -6,6 +6,7 @@ if (!defined('FS_ROOT')) {
 }
 require_once FS_ROOT . '/includes/bootstrap.php';
 require_once FS_ROOT . '/integrations/google/google_service.php';
+require_once FS_ROOT . '/integrations/github/github_service.php';
 $user = require_login();
 $pdo = require_db();
 
@@ -41,12 +42,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
     } elseif ($postAction === 'disconnect_github') {
-        $updateGh = $pdo->prepare("UPDATE public.users SET github_username = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = CAST(:uid AS uuid)");
-        $updateGh->execute(['uid' => (string) $user['id']]);
-        $_SESSION['user']['github_username'] = null;
-        $user['github_username'] = null;
-        log_activity('Integrasi GitHub diputus', 'Username GitHub dihapus dari profil', 'info');
-        flash("Integrasi GitHub berhasil diputus.");
+        if (!fs_github_app_schema_available($pdo)) {
+            flash('GitHub App belum diaktifkan. Aktivasi memerlukan migration 005; username GitHub profil tetap dapat dikelola.', 'error');
+            redirect('integrations.php');
+        }
+        try {
+            fs_github_disconnect($pdo, (string) $user['id']);
+            $_SESSION['user']['github_username'] = null;
+            $user['github_username'] = null;
+            log_activity('Akun GitHub diputus', 'Mapping identitas dinonaktifkan; telemetri historis dipertahankan.', 'info');
+            flash('Akun GitHub berhasil diputus. Telemetri historis tidak dihapus.');
+        } catch (Throwable $e) {
+            error_log('FairShare GitHub disconnect failed: ' . get_class($e) . ' [' . $e->getCode() . ']');
+            flash('Akun GitHub tidak dapat diputus saat ini.', 'error');
+        }
         redirect('integrations.php');
     }
 }
@@ -55,6 +64,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $checkUser = $pdo->prepare("SELECT github_username FROM public.users WHERE id = CAST(:uid AS uuid) LIMIT 1");
 $checkUser->execute(['uid' => (string) $user['id']]);
 $githubUsername = (string) ($checkUser->fetchColumn() ?: '');
+$githubAccountSchemaAvailable = fs_github_app_schema_available($pdo);
+$githubAccount = fs_github_account_if_available($githubAccountSchemaAvailable, static function () use ($pdo, $user): ?array {
+    $statement = $pdo->prepare("SELECT github_user_id::text AS github_user_id, github_login, linked_at::text AS linked_at FROM public.github_user_accounts WHERE user_id = CAST(:uid AS UUID) AND disconnected_at IS NULL LIMIT 1");
+    $statement->execute(['uid' => (string) $user['id']]);
+    return $statement->fetch(PDO::FETCH_ASSOC) ?: null;
+});
 
 $integration = fs_google_integration((string) $user['id']);
 $configured = fs_google_configured();
@@ -81,8 +96,9 @@ if ($integration) {
     }
 }
 
-$githubStatusPillClass = $githubUsername !== '' ? 'warning' : 'muted';
-$githubStatusLabel = $githubUsername !== '' ? 'Username Terdaftar (API Belum Aktif)' : 'Belum terhubung';
+$githubStatus = fs_github_account_status($githubAccountSchemaAvailable, $githubAccount, $githubUsername);
+$githubStatusPillClass = $githubStatus['class'];
+$githubStatusLabel = $githubStatus['label'];
 
 layout_start('Koneksi', 'integrations');
 page_heading('AKUN / KONEKSI', 'Koneksi Akun', 'Hubungkan akun eksternal agar FairShare dapat mengaitkan aktivitas dengan identitas anggota yang benar.', '<a class="btn secondary" href="dashboard.php">Kembali ke Dashboard</a>');
@@ -175,18 +191,24 @@ if ($githubError) {
     <span class="status-pill <?= $githubStatusPillClass ?>"><?= $githubStatusLabel ?></span>
   </div>
 
+  <?php if (!$githubAccountSchemaAvailable): ?>
+    <div class="flash warning" style="margin-top:12px">
+      <b>GitHub App belum diaktifkan.</b> Aktivasi verifikasi dan pemutusan akun memerlukan migration 005. Username GitHub profil lama tetap dapat dibaca dan diperbarui.
+    </div>
+  <?php endif; ?>
+
   <?php if ($githubUsername !== ''): ?>
     <div class="stats-grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:16px 0">
       <article class="stat-card">
         <div class="stat-label">USERNAME GITHUB</div>
         <div class="stat-number" style="font-size:1rem;color:var(--color-primary,#6754ef)">@<?= e($githubUsername) ?></div>
-        <div class="stat-foot">Identitas author terdaftar</div>
+        <div class="stat-foot">Username profil; bukan bukti kepemilikan akun</div>
       </article>
 
-      <article class="stat-card">
+            <article class="stat-card">
         <div class="stat-label">STATUS PEMETAAN</div>
-        <div class="stat-number" style="font-size:1rem;color:var(--color-success,#16a34a)">✓ Terdaftar</div>
-        <div class="stat-foot">Commit WBS dicocokkan otomatis</div>
+        <div class="stat-number" style="font-size:1rem;color:<?= $githubAccount ? 'var(--color-success,#16a34a)' : 'var(--color-warning,#d97706)' ?>"><?= $githubAccount ? 'Terverifikasi' : ($githubAccountSchemaAvailable ? 'Belum terverifikasi' : 'Fitur belum aktif') ?></div>
+        <div class="stat-foot"><?= $githubAccount ? 'Numeric GitHub ID: ' . e($githubAccount['github_user_id']) : ($githubAccountSchemaAvailable ? 'Username saja tidak digunakan untuk atribusi' : 'Username profil tetap tersimpan') ?></div>
       </article>
 
       <article class="stat-card">
@@ -203,16 +225,28 @@ if ($githubError) {
     </div>
 
     <div class="flash" style="margin-bottom:16px; background:#f4f3ff; border-color:#e0dcff;">
-      <b>Status Integrasi:</b> Akun FairShare Anda terhubung dengan identitas <b>@<?= e($githubUsername) ?></b>. Setiap commit pada repository tugas kelompok yang cocok dengan username ini akan diatribusikan ke profil Anda.
+      <b>Status:</b> Username profil tersimpan sebagai <b>@<?= e($githubUsername) ?></b>. Username tidak menjadi bukti identitas dan belum menghasilkan sinkronisasi commit.
     </div>
+    <?php if (!$githubAccount && $githubAccountSchemaAvailable): ?>
+      <form method="post" action="integrations/github/connect.php" style="margin:12px 0;">
+        <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+        <button class="btn primary" type="submit">Verifikasi dan hubungkan akun GitHub</button>
+      </form>
+    <?php elseif ($githubAccount): ?>
+      <div class="flash" style="margin:12px 0;">Akun terverifikasi: <b>@<?= e($githubAccount['github_login']) ?></b> (ID <?= e($githubAccount['github_user_id']) ?>).</div>
+    <?php else: ?>
+      <p class="muted">Verifikasi GitHub App baru tersedia setelah migration 005 diterapkan.</p>
+    <?php endif; ?>
 
     <div style="display:flex;gap:12px;align-items:center;margin-top:12px;flex-wrap:wrap;">
       <button class="btn secondary" type="button" onclick="var el = document.getElementById('editGhForm'); el.hidden = !el.hidden;">Ubah Username GitHub ✎</button>
-      <form method="post" onsubmit="return confirm('Putuskan koneksi username GitHub dari profil FairShare?')">
-        <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
-        <input type="hidden" name="action" value="disconnect_github">
-        <button class="btn danger" type="submit">Putuskan koneksi GitHub</button>
-      </form>
+      <?php if ($githubAccountSchemaAvailable): ?>
+        <form method="post" onsubmit="return confirm('Putuskan koneksi username GitHub dari profil FairShare?')">
+          <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+          <input type="hidden" name="action" value="disconnect_github">
+          <button class="btn danger" type="submit">Putuskan koneksi GitHub</button>
+        </form>
+      <?php endif; ?>
     </div>
 
     <form method="post" id="editGhForm" hidden style="margin-top:16px;padding:16px;background:var(--bg-subtle,#f8f8fc);border-radius:10px;border:1px solid #ebebf4;max-width:440px;">
@@ -225,22 +259,30 @@ if ($githubError) {
       <button class="btn primary small" type="submit">Simpan Perubahan</button>
     </form>
   <?php else: ?>
-    <p>Hubungkan username akun GitHub Anda. FairShare akan memetakan commit, pull request, dan kontribusi kode pada repository tugas kelompok yang terdaftar ke akun Anda.</p>
-    
+    <p>Username profil GitHub opsional dan belum memverifikasi kepemilikan akun. Verifikasi melalui GitHub App diperlukan sebelum identitas digunakan untuk atribusi.</p>
+
     <form method="post" style="margin-top:16px;padding:16px;background:var(--bg-subtle,#f8f8fc);border-radius:10px;border:1px solid #ebebf4;max-width:480px;">
       <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
       <input type="hidden" name="action" value="save_github">
       <div style="margin-bottom:12px;">
         <label style="display:block;font-weight:600;font-size:12px;margin-bottom:6px;">Username GitHub <span class="text-danger">*</span></label>
         <input name="github_username" placeholder="Contoh: octocat" required maxlength="100" style="padding:8px 12px;border-radius:8px;border:1px solid #d9d9ec;width:100%;box-sizing:border-box;">
-        <small class="muted" style="display:block;margin-top:4px;">Masukkan username GitHub tanpa karakter @.</small>
+        <small class="muted" style="display:block;margin-top:4px;">Masukkan username GitHub tanpa karakter @. Ini hanya atribut profil dan tidak memverifikasi identitas.</small>
       </div>
       <button class="btn primary" type="submit">Hubungkan Akun GitHub ↗</button>
     </form>
+    <?php if ($githubAccountSchemaAvailable): ?>
+      <form method="post" action="integrations/github/connect.php" style="margin-top:12px;">
+        <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+        <button class="btn primary" type="submit">Verifikasi dan hubungkan akun GitHub</button>
+      </form>
+    <?php else: ?>
+      <p class="muted">Verifikasi GitHub App dinonaktifkan sampai migration 005 diterapkan.</p>
+    <?php endif; ?>
   <?php endif; ?>
 
   <div class="flash" style="margin-top:18px">
-    <b>Catatan Transparansi GitHub:</b> FairShare mengidentifikasi kontribusi commit Git berdasarkan username dan author yang cocok dengan data profil terdaftar. URL repository ditentukan secara terisolasi pada masing-masing tugas WBS kelompok.
+    <b>Catatan Transparansi GitHub:</b> Username yang diketik bukan bukti identitas. Atribusi nantinya menggunakan numeric GitHub user ID yang diverifikasi melalui GitHub App.
   </div>
 </section>
 

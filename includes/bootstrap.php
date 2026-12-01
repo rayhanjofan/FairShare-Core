@@ -16,6 +16,7 @@ if (!defined('FS_ROOT')) {
 if (!defined('BASE_PATH')) {
     define('BASE_PATH', FS_ROOT);
 }
+require_once FS_ROOT . '/config/environment.php';
 define('CONFIG_PATH', FS_ROOT . '/config');
 define('STORAGE_PATH', FS_ROOT . '/storage');
 define('LOGS_PATH', STORAGE_PATH . '/logs');
@@ -87,35 +88,10 @@ function write_data(string $file, array $data): bool
     return $res;
 }
 
-/** Read a single key from config/.env, root .env, or data/.env without exposing the full configuration. */
+/** Shared application configuration accessor; the source is fixed to data/.env. */
 function app_env(string $key, string $default = ''): string
 {
-    $candidates = [
-        CONFIG_PATH . '/.env',
-        FS_ROOT . '/.env',
-        DATA_PATH . '/.env',
-    ];
-    $envFile = null;
-    foreach ($candidates as $cand) {
-        if (is_file($cand)) {
-            $envFile = $cand;
-            break;
-        }
-    }
-    if (!$envFile) {
-        return $default;
-    }
-    foreach (file($envFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
-        $line = trim($line);
-        if ($line === '' || str_starts_with($line, '#') || !str_contains($line, '=')) {
-            continue;
-        }
-        [$name, $value] = explode('=', $line, 2);
-        if (trim($name) === $key) {
-            return trim(trim($value), " \t\n\r\0\x0B\"'");
-        }
-    }
-    return $default;
+    return fairshare_env($key, $default);
 }
 
 function fairshare_pdo(): ?PDO

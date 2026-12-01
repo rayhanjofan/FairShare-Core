@@ -88,20 +88,26 @@ Pada status OAuth Testing untuk aplikasi External yang meminta scope selain iden
 
 ## 4. Konfigurasi data/.env
 
-Salin `data/.env.example` menjadi `data/.env`, lalu isi:
+Dari root repository, buat konfigurasi lokal dengan PowerShell:
+
+```powershell
+Copy-Item data/.env.example data/.env
+```
+
+Jika `data/.env` sudah ada, jangan timpa. Isi nilai yang diperlukan:
 
 ```env
 DB_HOST=host-pooler-supabase
 DB_PORT=5432
-DB_NAME=postgres
+DB_DATABASE=postgres
 DB_USER=username-database
 DB_PASSWORD=password-database
+DB_SSLMODE=require
 
 GOOGLE_CLIENT_ID=client-id-dari-google
 GOOGLE_CLIENT_SECRET=client-secret-dari-google
 GOOGLE_REDIRECT_URI=http://127.0.0.1:8000/integrations/google/callback.php
 APP_ENCRYPTION_KEY=nilai-random-rahasia-minimal-32-karakter
-APP_BASE_URL=http://127.0.0.1:8000
 ```
 
 Buat encryption key acak menggunakan PHP CLI:

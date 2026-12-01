@@ -1,11 +1,15 @@
 # Environment files - never commit secrets
 .env
 .env.*
-!.env.example
 
 /config/.env
 /config/.env.*
-!/config/.env.example
+
+# Canonical runtime environment and local backups
+/data/.env
+/data/.env.*
+!/data/.env.example
+/.local-backup/
 
 # Local runtime activity logs
 /data/activity.json

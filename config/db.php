@@ -1,7 +1,9 @@
 <?php
 declare(strict_types=1);
 
-/** PDO PostgreSQL connection to Supabase. Values are loaded from config/.env, root .env, or data/.env. */
+require_once __DIR__ . '/environment.php';
+
+/** PDO PostgreSQL connection to Supabase. Values are loaded only from data/.env. */
 function fairshare_db(): ?PDO
 {
     static $connection = false;
@@ -12,40 +14,17 @@ function fairshare_db(): ?PDO
         return null;
     }
 
-    $candidates = [
-        __DIR__ . '/.env',
-        dirname(__DIR__) . '/.env',
-        dirname(__DIR__) . '/data/.env'
-    ];
+    $settings = fairshare_db_settings();
+    $host = $settings['host'];
+    $port = $settings['port'];
+    $dbname = $settings['database'];
+    $user = $settings['user'];
+    $pass = $settings['password'];
+    $sslmode = $settings['sslmode'];
 
-    $envFile = null;
-    foreach ($candidates as $cand) {
-        if (is_file($cand)) {
-            $envFile = $cand;
-            break;
-        }
+    if (!in_array($sslmode, ['disable', 'allow', 'prefer', 'require', 'verify-ca', 'verify-full'], true)) {
+        throw new RuntimeException('DB_SSLMODE tidak valid. Gunakan mode SSL PostgreSQL yang didukung.');
     }
-
-    if (!$envFile) {
-        $connection = null;
-        return null;
-    }
-
-    $cfg = [];
-    foreach (file($envFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
-        $line = trim($line);
-        if ($line === '' || str_starts_with($line, '#') || !str_contains($line, '=')) {
-            continue;
-        }
-        [$key, $value] = explode('=', $line, 2);
-        $cfg[trim($key)] = trim(trim($value), " \t\n\r\0\x0B\"'");
-    }
-
-    $host = $cfg['DB_HOST'] ?? '';
-    $port = $cfg['DB_PORT'] ?? '5432';
-    $dbname = $cfg['DB_NAME'] ?? 'postgres';
-    $user = $cfg['DB_USER'] ?? '';
-    $pass = $cfg['DB_PASSWORD'] ?? '';
 
     if ($host === '' || $user === '' || $pass === '') {
         $connection = null;
@@ -57,7 +36,7 @@ function fairshare_db(): ?PDO
     }
 
     try {
-        $dsn = "pgsql:host={$host};port={$port};dbname={$dbname};sslmode=require;connect_timeout=8";
+        $dsn = "pgsql:host={$host};port={$port};dbname={$dbname};sslmode={$sslmode};connect_timeout=8";
         $connection = new PDO($dsn, $user, $pass, [
             PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,

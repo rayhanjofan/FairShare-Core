@@ -1,0 +1,261 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/../integrations/github/github_service.php';
+
+$passed = 0;
+$failed = 0;
+$check = static function (string $name, bool $ok) use (&$passed, &$failed): void {
+    if ($ok) {
+        $passed++;
+        echo "[PASS] {$name}\n";
+    } else {
+        $failed++;
+        echo "[FAIL] {$name}\n";
+    }
+};
+$throws = static function (callable $fn): bool {
+    try { $fn(); return false; } catch (Throwable) { return true; }
+};
+
+$expectedEnvPath = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'data' . DIRECTORY_SEPARATOR . '.env';
+$check('Runtime environment source is fixed to data/.env', fairshare_env_path() === $expectedEnvPath);
+$parsedEnv = fairshare_parse_env_contents("# fixture\nGITHUB_APP_CLIENT_ID=client-id-fixture\nOTHER_SETTING=a=b\n");
+$check('Shared environment parser handles keys and preserves values after first equals', $parsedEnv['GITHUB_APP_CLIENT_ID'] === 'client-id-fixture' && $parsedEnv['OTHER_SETTING'] === 'a=b');
+
+$githubServiceSource = (string) file_get_contents(dirname(__DIR__) . '/integrations/github/github_service.php');
+$integrationPageSource = (string) file_get_contents(dirname(__DIR__) . '/pages/settings/integrations.php');
+$githubConnectSource = (string) file_get_contents(dirname(__DIR__) . '/integrations/github/connect.php');
+$githubCallbackSource = (string) file_get_contents(dirname(__DIR__) . '/integrations/github/callback.php');
+$githubDisconnectSource = (string) file_get_contents(dirname(__DIR__) . '/integrations/github/disconnect.php');
+$check('GitHub schema detection uses a safe to_regclass table-kind catalog probe', str_contains($githubServiceSource, "pg_catalog.to_regclass('public.github_user_accounts')") && str_contains($githubServiceSource, "c.relkind = 'r'"));
+
+$legacyReadCalls = 0;
+$legacyAccount = fs_github_account_if_available(false, static function () use (&$legacyReadCalls): ?array {
+    $legacyReadCalls++;
+    return ['github_user_id' => '12345', 'github_login' => 'unexpected'];
+});
+$legacyStatus = fs_github_account_status(false, $legacyAccount, 'legacy-user');
+$check('Missing migration table skips account SELECT and leaves account null', $legacyAccount === null && $legacyReadCalls === 0);
+$check('Missing migration table reports GitHub App inactive while retaining legacy username status context', $legacyStatus['class'] === 'warning' && $legacyStatus['label'] === 'GitHub App belum diaktifkan');
+
+$availableReadCalls = 0;
+$verifiedFixture = ['github_user_id' => '12345', 'github_login' => 'octocat', 'linked_at' => '2026-01-01 00:00:00+00'];
+$verifiedAccount = fs_github_account_if_available(true, static function () use (&$availableReadCalls, $verifiedFixture): ?array {
+    $availableReadCalls++;
+    return $verifiedFixture;
+});
+$verifiedStatus = fs_github_account_status(true, $verifiedAccount, 'octocat');
+$check('Available migration table invokes the account reader and preserves verified data', $availableReadCalls === 1 && $verifiedAccount === $verifiedFixture);
+$check('Available verified account keeps the verified GitHub status', $verifiedStatus['class'] === 'success' && $verifiedStatus['label'] === 'Akun GitHub terverifikasi');
+$check('Page guards the GitHub account SELECT behind the schema-availability helper', strpos($integrationPageSource, 'fs_github_account_if_available($githubAccountSchemaAvailable') < strpos($integrationPageSource, 'FROM public.github_user_accounts'));
+$check('Legacy GitHub username read and update remain on public.users', str_contains($integrationPageSource, 'SELECT github_username FROM public.users') && str_contains($integrationPageSource, 'UPDATE public.users SET github_username'));
+$check('Connect, callback, and standalone disconnect gate GitHub actions before processing',
+    strpos($githubConnectSource, 'if (!fs_github_app_schema_available($pdo))') < strpos($githubConnectSource, 'fs_github_config()')
+    && strpos($githubCallbackSource, 'if (!fs_github_app_schema_available($pdo))') < strpos($githubCallbackSource, 'fs_github_process_callback(')
+    && strpos($githubDisconnectSource, 'if (!fs_github_app_schema_available($pdo))') < strpos($githubDisconnectSource, 'fs_github_disconnect('));
+$check('Google integration rendering and connect/disconnect routes remain present', str_contains($integrationPageSource, 'fs_google_integration(') && str_contains($integrationPageSource, 'integrations/google/connect.php') && str_contains($integrationPageSource, 'integrations/google/disconnect.php'));
+
+$environmentSource = (string) file_get_contents(dirname(__DIR__) . '/config/environment.php');
+$dbSource = (string) file_get_contents(dirname(__DIR__) . '/config/db.php');
+$bootstrapSource = (string) file_get_contents(dirname(__DIR__) . '/includes/bootstrap.php');
+$check('Shared loader reads only its fixed data/.env path', str_contains($environmentSource, "'data' . DIRECTORY_SEPARATOR . '.env'") && !preg_match('/(?:config|dirname\(__DIR__\))\s*\.\s*[\'\"]\.env[\'\"]/', $environmentSource));
+$check('Environment values remain lazily cached for the request', str_contains($environmentSource, 'static $values = null;') && str_contains($environmentSource, 'if (!is_array($values))'));
+$check('Database loader delegates every setting to the shared environment resolver', str_contains($dbSource, 'fairshare_db_settings()') && !str_contains($dbSource, 'getenv(') && !str_contains($dbSource, 'parse_ini_file('));
+$check('app_env delegates to the shared cached loader', preg_match('/function app_env\([^}]+return fairshare_env\(\$key, \$default\);/s', $bootstrapSource) === 1);
+$phpSources = '';
+$phpIterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(dirname(__DIR__, 1), FilesystemIterator::SKIP_DOTS));
+foreach ($phpIterator as $phpFile) {
+    if ($phpFile->isFile() && strtolower($phpFile->getExtension()) === 'php' && $phpFile->getPathname() !== __FILE__) {
+        $phpSources .= (string) file_get_contents($phpFile->getPathname()) . "\n";
+    }
+}
+$hasAlternateEnvLoader = preg_match('/(?:getenv\s*\(|parse_ini_file\s*\(|Dotenv|(?:config|dirname\(__DIR__\))\s*\.\s*[\'\"]\.env[\'\"])/i', $phpSources) === 1;
+$check('No PHP module declares an alternate environment loader or root/config fallback', !$hasAlternateEnvLoader);
+
+$settingsFrom = static function (array $values): callable {
+    return static fn(string $key, string $default = ''): string => $values[$key] ?? $default;
+};
+$canonicalDb = fairshare_db_settings($settingsFrom(['DB_DATABASE' => 'canonical', 'DB_NAME' => 'legacy', 'DB_SSLMODE' => 'verify-full']));
+$legacyDb = fairshare_db_settings($settingsFrom(['DB_DATABASE' => '', 'DB_NAME' => 'legacy']));
+$defaultDb = fairshare_db_settings($settingsFrom([]));
+$check('DB_DATABASE takes priority over DB_NAME', $canonicalDb['database'] === 'canonical');
+$check('Blank DB_DATABASE falls back to DB_NAME', $legacyDb['database'] === 'legacy');
+$check('Missing DB names and SSL mode keep postgres and require defaults', $defaultDb['database'] === 'postgres' && $defaultDb['sslmode'] === 'require');
+$check('Configured SSL mode is retained', $canonicalDb['sslmode'] === 'verify-full');
+
+$consumerFiles = [
+    'Google' => dirname(__DIR__) . '/integrations/google/google_service.php',
+    'GitHub' => dirname(__DIR__) . '/integrations/github/github_service.php',
+    'Brevo' => dirname(__DIR__) . '/includes/mailer.php',
+    'Registration' => dirname(__DIR__) . '/pages/auth/register.php',
+];
+$consumerKeys = [
+    'Google' => ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GOOGLE_REDIRECT_URI', 'APP_ENCRYPTION_KEY'],
+    'GitHub' => ['GITHUB_APP_CLIENT_ID', 'GITHUB_APP_CLIENT_SECRET', 'GITHUB_APP_REDIRECT_URI'],
+    'Brevo' => ['BREVO_API_KEY', 'BREVO_SENDER_EMAIL', 'BREVO_SENDER_NAME'],
+    'Registration' => ['DOSEN_REGISTRATION_CODE'],
+];
+$allConsumersUseAppEnv = true;
+$allConsumerKeysPresent = true;
+foreach ($consumerFiles as $name => $path) {
+    $source = (string) file_get_contents($path);
+    $allConsumersUseAppEnv = $allConsumersUseAppEnv && str_contains($source, 'app_env(');
+    foreach ($consumerKeys[$name] as $key) {
+        $allConsumerKeysPresent = $allConsumerKeysPresent && str_contains($source, $key);
+    }
+}
+$check('Google, GitHub, Brevo, and registration use app_env', $allConsumersUseAppEnv);
+$check('All requested integration and registration keys remain referenced', $allConsumerKeysPresent);
+
+$templatePath = dirname(__DIR__) . '/data/.env.example';
+$template = is_file($templatePath) ? (string) file_get_contents($templatePath) : '';
+$requiredTemplateKeys = ['DB_HOST', 'DB_PORT', 'DB_DATABASE', 'DB_NAME', 'DB_USER', 'DB_PASSWORD', 'DB_SSLMODE', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GOOGLE_REDIRECT_URI', 'APP_ENCRYPTION_KEY', 'GITHUB_APP_CLIENT_ID', 'GITHUB_APP_CLIENT_SECRET', 'GITHUB_APP_REDIRECT_URI', 'BREVO_API_KEY', 'BREVO_SENDER_EMAIL', 'BREVO_SENDER_NAME', 'DOSEN_REGISTRATION_CODE'];
+$templateHasKeys = $template !== '';
+foreach ($requiredTemplateKeys as $key) {
+    $keyPattern = $key === 'DB_NAME'
+        ? '/^(?:#\s*)?' . preg_quote($key, '/') . '=/m'
+        : '/^' . preg_quote($key, '/') . '=/m';
+    $templateHasKeys = $templateHasKeys && preg_match($keyPattern, $template) === 1;
+}
+$check('data/.env.example contains every required configuration key', $templateHasKeys);
+$check('Template uses required SSL default and contains no non-placeholder secrets', str_contains($template, 'DB_SSLMODE=require') && !preg_match('/^(?:DB_PASSWORD|GOOGLE_CLIENT_SECRET|APP_ENCRYPTION_KEY|GITHUB_APP_CLIENT_SECRET|BREVO_API_KEY|DOSEN_REGISTRATION_CODE)=\S+/m', $template));
+
+$session = [];
+$flow = fs_github_start_link($session, '11111111-1111-4111-8111-111111111111', 1000, 'client-id', 'https://localhost/callback');
+$check('State generated with sufficient entropy', strlen($flow['state']) === 64);
+$check('State bound to FairShare user and start time', $session['github_oauth']['user_id'] === '11111111-1111-4111-8111-111111111111' && $session['github_oauth']['started_at'] === 1000);
+$check('PKCE S256 challenge matches verifier', $flow['challenge'] === rtrim(strtr(base64_encode(hash('sha256', $flow['verifier'], true)), '+/', '-_'), '='));
+$check('Authorization URL carries state, callback, and PKCE', str_contains($flow['authorization_url'], 'code_challenge_method=S256') && str_contains($flow['authorization_url'], rawurlencode('https://localhost/callback')));
+$query = ['state' => $flow['state'], 'code' => 'test-code'];
+$consumed = fs_github_consume_callback($query, $session, '11111111-1111-4111-8111-111111111111', 1100);
+$check('Callback consumes valid state once', $consumed['code'] === 'test-code' && !isset($session['github_oauth']));
+$check('State replay rejected', $throws(static fn() => fs_github_consume_callback($query, $session, '11111111-1111-4111-8111-111111111111', 1101)));
+
+$expiredSession = [];
+$expired = fs_github_start_link($expiredSession, '11111111-1111-4111-8111-111111111111', 1000, 'client-id', 'https://localhost/callback');
+$check('Expired state rejected', $throws(static fn() => fs_github_consume_callback(['state' => $expired['state'], 'code' => 'x'], $expiredSession, '11111111-1111-4111-8111-111111111111', 1901)));
+$missingCodeSession = [];
+$missing = fs_github_start_link($missingCodeSession, '11111111-1111-4111-8111-111111111111', 2000, 'client-id', 'https://localhost/callback');
+$check('Callback without code rejected', $throws(static fn() => fs_github_consume_callback(['state' => $missing['state']], $missingSession = $missingCodeSession, '11111111-1111-4111-8111-111111111111', 2001)));
+
+$goodTransport = static fn(string $method, string $url, array $payload, array $headers): array => ['status' => 200, 'body' => ['id' => 12345, 'login' => 'fairshare-test']];
+$identity = fs_github_fetch_identity('temporary-token', $goodTransport);
+$check('Positive numeric GitHub user ID accepted', $identity['github_user_id'] === '12345');
+$badIdTransport = static fn(string $method, string $url, array $payload, array $headers): array => ['status' => 200, 'body' => ['id' => 'not-numeric', 'login' => 'user']];
+$check('Invalid numeric GitHub user ID rejected', $throws(static fn() => fs_github_fetch_identity('temporary-token', $badIdTransport)));
+$errorTransport = static fn(string $method, string $url, array $payload, array $headers): array => ['status' => 403, 'body' => ['message' => 'forbidden']];
+$check('GitHub API error is rejected', $throws(static fn() => fs_github_fetch_identity('temporary-token', $errorTransport)));
+$tokenTransport = static function (string $method, string $url, array $payload, array $headers): array {
+    return ['status' => 200, 'body' => ['access_token' => 'temporary-only-token']];
+};
+$token = fs_github_exchange_code('code', $flow['verifier'], ['client_id' => 'id', 'client_secret' => 'secret', 'redirect_uri' => 'https://localhost/callback'], $tokenTransport);
+$check('Exchange returns token to caller without session persistence', $token === 'temporary-only-token' && !isset($session['github_access_token']));
+
+$maxId = fs_github_normalize_user_id('9223372036854775807');
+$check('PostgreSQL BIGINT maximum accepted exactly', $maxId === '9223372036854775807');
+$check('PostgreSQL BIGINT maximum integer accepted exactly', fs_github_normalize_user_id(PHP_INT_MAX) === (string) PHP_INT_MAX);
+$check('PostgreSQL BIGINT maximum plus one rejected', $throws(static fn() => fs_github_normalize_user_id('9223372036854775808')));
+$check('Zero string and integer GitHub IDs rejected', $throws(static fn() => fs_github_normalize_user_id('0')) && $throws(static fn() => fs_github_normalize_user_id(0)));
+$check('Negative string and integer GitHub IDs rejected', $throws(static fn() => fs_github_normalize_user_id('-1')) && $throws(static fn() => fs_github_normalize_user_id(-1)));
+$check('Float, exponent, decimal, and non-digit IDs rejected', $throws(static fn() => fs_github_normalize_user_id(1.0)) && $throws(static fn() => fs_github_normalize_user_id('1e3')) && $throws(static fn() => fs_github_normalize_user_id('1.5')) && $throws(static fn() => fs_github_normalize_user_id('1x')));
+$bigJsonTransport = static fn(string $method, string $url, array $payload, array $headers): array => ['status' => 200, 'body' => '{"id":9223372036854775808,"login":"oversized"}'];
+$check('Out-of-range JSON integer is preserved as string then rejected precisely', $throws(static fn() => fs_github_fetch_identity('temporary-token', $bigJsonTransport)));
+
+$fairshareUser = '11111111-1111-4111-8111-111111111111';
+$sameId = '12345';
+$transaction = static function (array &$state, array $identity, ?Throwable $profileError = null) use ($fairshareUser): void {
+    fs_github_link_identity_with_repository(
+        $fairshareUser,
+        $identity,
+        static function () use (&$state): void { $state['transaction'] = true; $state['before'] = $state['data']; },
+        static function (string $uid, string $githubId, string $login) use (&$state): bool {
+            $state['repo_args'] = [$uid, $githubId, $login];
+            if (isset($state['duplicate_owner']) && $state['duplicate_owner'] !== $uid) throw new PDOException('duplicate', 23505);
+            if (isset($state['data']['github_id']) && $state['data']['github_id'] !== $githubId) return false;
+            $state['data']['github_id'] = $githubId;
+            return true;
+        },
+        static function (string $uid, string $login) use (&$state, $profileError): void {
+            if ($profileError !== null) throw $profileError;
+            $state['data']['profile_login'] = $login;
+        },
+        static function () use (&$state): void { $state['committed'] = true; },
+        static function () use (&$state): void { $state['data'] = $state['before']; $state['rolled_back'] = true; }
+    );
+};
+
+$sameState = ['data' => ['github_id' => $sameId, 'profile_login' => 'old-login']];
+$transaction($sameState, ['github_user_id' => $sameId, 'github_login' => 'new-login']);
+$check('Same-ID reconnect updates username and commits', $sameState['committed'] && $sameState['data']['github_id'] === $sameId && $sameState['data']['profile_login'] === 'new-login');
+$differentState = ['data' => ['github_id' => $sameId, 'profile_login' => 'old-login']];
+$differentRejected = $throws(static function () use (&$differentState, $transaction): void { $transaction($differentState, ['github_user_id' => '54321', 'github_login' => 'other']); });
+$check('Different-ID reconnect rejected without changing mapping', $differentRejected && ($differentState['rolled_back'] ?? false) && $differentState['data']['github_id'] === $sameId);
+$duplicateState = ['data' => [], 'duplicate_owner' => '22222222-2222-4222-8222-222222222222'];
+$duplicateRejected = $throws(static function () use (&$duplicateState, $transaction, $sameId): void { $transaction($duplicateState, ['github_user_id' => $sameId, 'github_login' => 'test']); });
+$check('Duplicate GitHub identity owned by another FairShare user is rejected', $duplicateRejected && ($duplicateState['rolled_back'] ?? false));
+$rollbackState = ['data' => ['github_id' => null, 'profile_login' => null]];
+$profileFailed = $throws(static function () use (&$rollbackState, $transaction, $sameId): void { $transaction($rollbackState, ['github_user_id' => $sameId, 'github_login' => 'test'], new RuntimeException('profile write failed')); });
+$check('Profile update failure rolls back mapping transaction', $profileFailed && ($rollbackState['rolled_back'] ?? false) && $rollbackState['data']['github_id'] === null);
+
+$disconnectState = ['data' => ['owner' => $fairshareUser, 'active' => true, 'profile_login' => 'test']];
+fs_github_disconnect_with_repository(
+    $fairshareUser,
+    static function () use (&$disconnectState): void { $disconnectState['transaction'] = true; },
+    static function (string $uid) use (&$disconnectState): void { $disconnectState['deactivated_user'] = $uid; $disconnectState['data']['active'] = false; },
+    static function (string $uid) use (&$disconnectState): void { $disconnectState['cleared_user'] = $uid; $disconnectState['data']['profile_login'] = null; },
+    static function () use (&$disconnectState): void { $disconnectState['committed'] = true; },
+    static function () use (&$disconnectState): void { $disconnectState['rolled_back'] = true; }
+);
+$check('Disconnect targets only the authenticated user and soft-deactivates mapping', $disconnectState['deactivated_user'] === $fairshareUser && $disconnectState['cleared_user'] === $fairshareUser && !$disconnectState['data']['active'] && $disconnectState['committed']);
+
+$configFailureSession = [];
+$configFailure = fs_github_start_link($configFailureSession, $fairshareUser, 3000, 'client-id', 'https://localhost/callback');
+$exchangeCalled = false;
+$configFailed = $throws(static function () use (&$configFailureSession, $configFailure, $fairshareUser, &$exchangeCalled): void { fs_github_process_callback(
+    ['state' => $configFailure['state'], 'code' => 'must-not-exchange'],
+    $configFailureSession,
+    $fairshareUser,
+    3001,
+    static function (): array { throw new RuntimeException('config unavailable'); },
+    static function () use (&$exchangeCalled): string { $exchangeCalled = true; return ''; },
+    static fn(): array => [],
+    static function (): void {}
+); });
+$check('State consumed on configuration failure before exchange', $configFailed && !isset($configFailureSession['github_oauth']) && !$exchangeCalled);
+
+$badStateSession = [];
+$badState = fs_github_start_link($badStateSession, $fairshareUser, 4000, 'client-id', 'https://localhost/callback');
+$exchangeCalled = false;
+$badStateRejected = $throws(static function () use (&$badStateSession, $fairshareUser, &$exchangeCalled): void { fs_github_process_callback(
+    ['state' => 'wrong-state', 'code' => 'must-not-exchange'],
+    $badStateSession,
+    $fairshareUser,
+    4001,
+    static fn(): array => [],
+    static function () use (&$exchangeCalled): string { $exchangeCalled = true; return ''; },
+    static fn(): array => [],
+    static function (): void {}
+); });
+$check('Invalid callback state is consumed and never triggers code exchange', $badStateRejected && !$exchangeCalled && !isset($badStateSession['github_oauth']));
+
+$persistArgs = null;
+$tokenTransport = static function (string $method, string $url, array $payload, array $headers): array {
+    return ['status' => 200, 'body' => ['access_token' => 'ephemeral-token']];
+};
+$noTokenSession = [];
+$noTokenFlow = fs_github_start_link($noTokenSession, $fairshareUser, 5000, 'client-id', 'https://localhost/callback');
+fs_github_process_callback(
+    ['state' => $noTokenFlow['state'], 'code' => 'temporary-code'],
+    $noTokenSession,
+    $fairshareUser,
+    5001,
+    static fn(): array => ['client_id' => 'id', 'client_secret' => 'secret', 'redirect_uri' => 'https://localhost/callback'],
+    static fn(string $code, string $verifier, array $config): string => fs_github_exchange_code($code, $verifier, $config, $tokenTransport),
+    static fn(string $token): array => $token === 'ephemeral-token' ? ['github_user_id' => $sameId, 'github_login' => 'linked'] : [],
+    static function (string $uid, array $identity) use (&$persistArgs): void { $persistArgs = func_get_args(); }
+);
+$check('Token is not passed to account repository or stored in session', count($persistArgs) === 2 && !in_array('ephemeral-token', $persistArgs, true) && !isset($noTokenSession['github_access_token']));
+
+echo "RESULT: PASS {$passed}, FAIL {$failed}\n";
+exit($failed === 0 ? 0 : 1);
