@@ -6,7 +6,10 @@
 -- ============================================================
 -- 1. EXTENSION
 -- ============================================================
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
+-- New relocatable extensions belong in the dedicated extensions schema. IF NOT EXISTS
+-- does not move an extension that is already installed in another schema.
+CREATE SCHEMA IF NOT EXISTS extensions;
+CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions;
 
 
 -- ============================================================

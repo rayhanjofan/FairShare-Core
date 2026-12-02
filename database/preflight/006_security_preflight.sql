@@ -262,6 +262,71 @@ LEFT JOIN pg_catalog.pg_roles AS target ON target.rolname = target_names.role_na
 LEFT JOIN pg_catalog.pg_roles AS service_role ON service_role.rolname = 'service_role'
 ORDER BY target_names.role_name;
 
+-- Browser-to-service_role isolation. PASS requires both roles to be visible and
+-- no direct/indirect MEMBER or inherited USAGE relationship; missing roles are NOT VERIFIED.
+SELECT
+    browser_names.role_name AS browser_role,
+    browser.oid IS NOT NULL AS browser_role_exists,
+    service_role.oid IS NOT NULL AS service_role_exists,
+    CASE WHEN browser.oid IS NULL OR service_role.oid IS NULL THEN NULL
+         ELSE pg_catalog.pg_has_role(browser.oid, service_role.oid, 'MEMBER')
+    END AS browser_is_member_of_service_role,
+    CASE WHEN browser.oid IS NULL OR service_role.oid IS NULL THEN NULL
+         ELSE pg_catalog.pg_has_role(browser.oid, service_role.oid, 'USAGE')
+    END AS browser_inherits_service_role_usage,
+    NULL::boolean AS browser_can_set_service_role,
+    direct_edge.member IS NOT NULL AS direct_membership_exists,
+    CASE WHEN direct_edge.member IS NULL THEN NULL
+         ELSE pg_catalog.format('%I is directly a member of %I (grantor %I, admin_option=%s)',
+              browser.rolname, service_role.rolname, grantor.rolname, direct_edge.admin_option)
+    END AS direct_membership_details,
+    CASE WHEN browser.oid IS NULL OR service_role.oid IS NULL THEN 'NOT VERIFIED'
+         WHEN pg_catalog.pg_has_role(browser.oid, service_role.oid, 'MEMBER')
+           OR pg_catalog.pg_has_role(browser.oid, service_role.oid, 'USAGE') THEN 'BLOCKER'
+         ELSE 'PASS'
+    END AS membership_status
+FROM (VALUES ('anon'), ('authenticated')) AS browser_names(role_name)
+LEFT JOIN pg_catalog.pg_roles AS browser ON browser.rolname = browser_names.role_name
+LEFT JOIN pg_catalog.pg_roles AS service_role ON service_role.rolname = 'service_role'
+LEFT JOIN pg_catalog.pg_auth_members AS direct_edge
+       ON direct_edge.member = browser.oid AND direct_edge.roleid = service_role.oid
+LEFT JOIN pg_catalog.pg_roles AS grantor ON grantor.oid = direct_edge.grantor
+ORDER BY browser_names.role_name;
+
+-- PostgreSQL 16+ only: run after checking server_version_num >= 160000.
+-- PostgreSQL 15-17 base queries do not reference the SET membership option.
+SELECT
+    browser_names.role_name AS browser_role,
+    browser.oid IS NOT NULL AS browser_role_exists,
+    service_role.oid IS NOT NULL AS service_role_exists,
+    CASE WHEN browser.oid IS NULL OR service_role.oid IS NULL THEN NULL
+         ELSE pg_catalog.pg_has_role(browser.oid, service_role.oid, 'MEMBER')
+    END AS browser_is_member_of_service_role,
+    CASE WHEN browser.oid IS NULL OR service_role.oid IS NULL THEN NULL
+         ELSE pg_catalog.pg_has_role(browser.oid, service_role.oid, 'USAGE')
+    END AS browser_inherits_service_role_usage,
+    CASE WHEN browser.oid IS NULL OR service_role.oid IS NULL THEN NULL
+         ELSE pg_catalog.pg_has_role(browser.oid, service_role.oid, 'SET')
+    END AS browser_can_set_service_role,
+    direct_edge.member IS NOT NULL AS direct_membership_exists,
+    direct_edge.admin_option AS direct_admin_option,
+    direct_edge.inherit_option AS direct_inherit_option,
+    direct_edge.set_option AS direct_set_option,
+    grantor.rolname AS direct_membership_grantor,
+    CASE WHEN browser.oid IS NULL OR service_role.oid IS NULL THEN 'NOT VERIFIED'
+         WHEN pg_catalog.pg_has_role(browser.oid, service_role.oid, 'MEMBER')
+           OR pg_catalog.pg_has_role(browser.oid, service_role.oid, 'USAGE')
+           OR pg_catalog.pg_has_role(browser.oid, service_role.oid, 'SET') THEN 'BLOCKER'
+         ELSE 'PASS'
+    END AS membership_status
+FROM (VALUES ('anon'), ('authenticated')) AS browser_names(role_name)
+LEFT JOIN pg_catalog.pg_roles AS browser ON browser.rolname = browser_names.role_name
+LEFT JOIN pg_catalog.pg_roles AS service_role ON service_role.rolname = 'service_role'
+LEFT JOIN pg_catalog.pg_auth_members AS direct_edge
+       ON direct_edge.member = browser.oid AND direct_edge.roleid = service_role.oid
+LEFT JOIN pg_catalog.pg_roles AS grantor ON grantor.oid = direct_edge.grantor
+ORDER BY browser_names.role_name;
+
 -- Direct memberships granted to/from fairshare_app. No authentication data is read.
 SELECT
     granted.rolname AS granted_role,
@@ -276,22 +341,76 @@ WHERE granted.rolname = 'fairshare_app'
    OR member.rolname = 'fairshare_app'
 ORDER BY granted.rolname, member.rolname;
 
--- Reachable membership graph for fairshare_app, including nested memberships.
--- It is not a substitute for checking INHERIT/SET semantics on each reported role.
-WITH RECURSIVE membership(role_oid) AS (
-    SELECT r.oid
-    FROM pg_catalog.pg_roles AS r
-    WHERE r.rolname = 'fairshare_app'
-    UNION
-    SELECT m.roleid
-    FROM membership AS current_membership
-    JOIN pg_catalog.pg_auth_members AS m ON m.member = current_membership.role_oid
+-- Direct and indirect membership in both directions. No rows means no related role.
+-- MEMBER and USAGE are available on PostgreSQL 15+; USAGE reports immediately
+-- inherited privilege availability, while MEMBER reports membership regardless of INHERIT.
+WITH app_role AS (
+    SELECT oid, rolname, rolinherit FROM pg_catalog.pg_roles WHERE rolname = 'fairshare_app'
+), other_roles AS (
+    SELECT r.oid, r.rolname, r.rolinherit, r.rolsuper FROM pg_catalog.pg_roles r, app_role app WHERE r.oid <> app.oid
 )
-SELECT r.rolname AS reachable_granted_role
-FROM membership
-JOIN pg_catalog.pg_roles AS r ON r.oid = membership.role_oid
-WHERE r.rolname <> 'fairshare_app'
-ORDER BY r.rolname;
+SELECT
+    app.rolname AS runtime_role,
+    app.rolinherit AS runtime_role_inherit_attribute,
+    other_roles.rolname AS related_role,
+    other_roles.rolinherit AS related_role_inherit_attribute,
+    other_roles.rolsuper AS related_role_is_superuser,
+    EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member = app.oid AND m.roleid = other_roles.oid) AS direct_outbound_membership,
+    EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member = other_roles.oid AND m.roleid = app.oid) AS direct_inbound_membership,
+    pg_catalog.pg_has_role(app.oid, other_roles.oid, 'MEMBER') AS fairshare_app_member_of_related_role,
+    pg_catalog.pg_has_role(other_roles.oid, app.oid, 'MEMBER') AS related_role_member_of_fairshare_app,
+    pg_catalog.pg_has_role(app.oid, other_roles.oid, 'USAGE') AS fairshare_app_inherits_related_role_usage,
+    pg_catalog.pg_has_role(other_roles.oid, app.oid, 'USAGE') AS related_role_inherits_fairshare_app_usage,
+    CASE
+        WHEN other_roles.rolsuper
+             AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member = app.oid AND m.roleid = other_roles.oid)
+             AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member = other_roles.oid AND m.roleid = app.oid)
+            THEN 'PASS (SUPERUSER IMPLICIT — NOT IN pg_auth_members)'
+        ELSE 'REVIEW REQUIRED (SEE PG16+ OPTIONS OR BLOCKER)'
+    END AS membership_classification
+FROM app_role AS app
+CROSS JOIN other_roles
+WHERE EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member = app.oid AND m.roleid = other_roles.oid)
+   OR EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member = other_roles.oid AND m.roleid = app.oid)
+   OR pg_catalog.pg_has_role(app.oid, other_roles.oid, 'MEMBER')
+   OR (NOT other_roles.rolsuper AND pg_catalog.pg_has_role(other_roles.oid, app.oid, 'MEMBER'))
+   OR pg_catalog.pg_has_role(app.oid, other_roles.oid, 'USAGE')
+   OR (NOT other_roles.rolsuper AND pg_catalog.pg_has_role(other_roles.oid, app.oid, 'USAGE'))
+ORDER BY other_roles.rolname;
+
+-- PostgreSQL 16+ only: run after version verification to inspect per-membership
+-- INHERIT/SET/ADMIN options introduced on pg_auth_members in that version.
+SELECT
+    granted.rolname AS granted_role,
+    member_role.rolname AS member_role,
+    grantor.rolname AS grantor_role,
+    CASE WHEN m.member = app.oid THEN 'fairshare_app IS MEMBER' ELSE 'ROLE IS MEMBER OF fairshare_app' END AS direction,
+    m.admin_option,
+    m.inherit_option,
+    m.set_option,
+    CASE WHEN m.member = app.oid THEN pg_catalog.pg_has_role(m.member, m.roleid, 'SET') END AS fairshare_app_can_set_granted_role,
+    CASE WHEN m.roleid = app.oid THEN pg_catalog.pg_has_role(m.member, m.roleid, 'SET') END AS member_can_set_fairshare_app,
+    CASE WHEN m.member = app.oid THEN pg_catalog.pg_has_role(m.member, m.roleid, 'USAGE') END AS fairshare_app_has_usage,
+    CASE WHEN m.roleid = app.oid THEN pg_catalog.pg_has_role(m.member, m.roleid, 'USAGE') END AS member_has_usage,
+    CASE
+        WHEN m.roleid = app.oid
+             AND member_role.rolname = 'postgres'
+             AND grantor.rolname = 'supabase_admin'
+             AND m.admin_option IS TRUE
+             AND m.inherit_option IS FALSE
+             AND m.set_option IS FALSE
+             AND NOT pg_catalog.pg_has_role(m.member, m.roleid, 'USAGE')
+             AND NOT pg_catalog.pg_has_role(m.member, m.roleid, 'SET')
+            THEN 'PASS (VERIFIED POSTGRES ADMIN MEMBERSHIP)'
+        ELSE 'BLOCKER'
+    END AS membership_status
+FROM pg_catalog.pg_auth_members AS m
+JOIN pg_catalog.pg_roles AS granted ON granted.oid = m.roleid
+JOIN pg_catalog.pg_roles AS member_role ON member_role.oid = m.member
+LEFT JOIN pg_catalog.pg_roles AS grantor ON grantor.oid = m.grantor
+JOIN pg_catalog.pg_roles AS app ON app.rolname = 'fairshare_app'
+WHERE m.member = app.oid OR m.roleid = app.oid
+ORDER BY direction, granted.rolname, member_role.rolname;
 
 
 -- ============================================================================
@@ -444,8 +563,8 @@ WHERE tc.relation_oid IS NULL OR tc.attnum IS NOT NULL
 ORDER BY tc.relation_name, tc.attnum NULLS LAST, privileges.privilege_name,
          roles.role_name, acl_entries.acl_scope, acl_grantee;
 
--- PostgreSQL 18+ only. Run this statement only when section 1 reports
--- server_version_num >= 180000; MAINTAIN is not referenced in the PG 15-17 base query.
+-- PostgreSQL 17+ only. Run this statement only when section 1 reports
+-- server_version_num >= 170000; MAINTAIN is not referenced in the PG 15-16 base query.
 WITH roles(role_name) AS (
     VALUES ('service_role'), ('fairshare_app'), ('anon'), ('authenticated')
 ), objects(relation_name) AS (
@@ -460,6 +579,7 @@ SELECT
     roles.role_name,
     'public.' || objects.relation_name AS object_name,
     c.oid IS NOT NULL AS object_exists,
+    r.oid IS NOT NULL AS role_exists,
     CASE WHEN r.oid IS NULL OR c.oid IS NULL THEN NULL
          ELSE pg_catalog.has_table_privilege(r.rolname, c.oid, 'MAINTAIN')
     END AS effective_maintain,
@@ -476,7 +596,20 @@ SELECT
                   FROM pg_catalog.aclexplode(c.relacl) AS acl
                   WHERE acl.grantee = 0 AND acl.privilege_type = 'MAINTAIN'
               )
-    END AS service_role_public_maintain_preservation_candidate
+    END AS service_role_public_maintain_preservation_candidate,
+    CASE
+        WHEN r.oid IS NULL OR c.oid IS NULL THEN 'NOT VERIFIED'
+        WHEN roles.role_name IN ('anon', 'authenticated', 'fairshare_app')
+             AND pg_catalog.has_table_privilege(r.rolname, c.oid, 'MAINTAIN') THEN 'BLOCKER'
+        WHEN roles.role_name IN ('anon', 'authenticated', 'fairshare_app') THEN 'PASS'
+        WHEN roles.role_name = 'service_role'
+             AND pg_catalog.has_table_privilege(r.rolname, c.oid, 'MAINTAIN')
+             AND EXISTS (
+                 SELECT 1 FROM pg_catalog.aclexplode(c.relacl) AS acl
+                 WHERE acl.grantee = 0 AND acl.privilege_type = 'MAINTAIN'
+             ) THEN 'PRESERVE BEFORE REVOKE'
+        ELSE 'REVIEW BASELINE'
+    END AS maintain_status
 FROM roles
 CROSS JOIN objects
 LEFT JOIN pg_catalog.pg_roles AS r ON r.rolname = roles.role_name
@@ -669,6 +802,241 @@ ORDER BY targets.signature, grantee, acl.privilege_type;
 -- ============================================================================
 -- 7. DEFAULT PRIVILEGES AND CROSS-SCHEMA SCOPE
 -- ============================================================================
+-- Explicit creator/scope/object matrix. A missing global function ACL row means
+-- PostgreSQL's built-in PUBLIC EXECUTE default is active; it is never reported as clean.
+WITH creator_names(creator_name) AS (
+    VALUES ('postgres')
+), creators AS (
+    SELECT creator_names.creator_name, creator.oid AS creator_oid
+    FROM creator_names
+    LEFT JOIN pg_catalog.pg_roles AS creator ON creator.rolname = creator_names.creator_name
+), scopes(scope_oid, scope_name) AS (
+    SELECT 0::oid, '<global>'::text
+    UNION ALL
+    SELECT n.oid, n.nspname
+    FROM pg_catalog.pg_namespace AS n
+    WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+), object_types(object_code, object_name) AS (
+    VALUES ('r'::"char", 'TABLES/VIEWS'), ('S'::"char", 'SEQUENCES'), ('f'::"char", 'FUNCTIONS/ROUTINES')
+), matrix AS (
+    SELECT creators.creator_name, creators.creator_oid, scopes.scope_oid, scopes.scope_name,
+           object_types.object_code, object_types.object_name, d.oid AS default_acl_oid,
+           d.defaclacl
+    FROM creators
+    CROSS JOIN scopes
+    CROSS JOIN object_types
+    LEFT JOIN pg_catalog.pg_default_acl AS d
+      ON d.defaclrole = creators.creator_oid
+     AND d.defaclnamespace = scopes.scope_oid
+     AND d.defaclobjtype = object_types.object_code
+)
+SELECT
+    'FUTURE OBJECTS (pg_default_acl)'::text AS acl_target_scope,
+    matrix.creator_name AS creator_role,
+    matrix.creator_oid IS NOT NULL AS creator_role_exists,
+    matrix.scope_name AS default_scope,
+    matrix.object_name AS object_type,
+    matrix.default_acl_oid IS NOT NULL AS custom_default_acl_row_exists,
+    CASE WHEN acl.grantee IS NULL THEN '<no explicit ACL entry>'
+         WHEN acl.grantee = 0 THEN 'PUBLIC'
+         ELSE grantee.rolname
+    END AS grantee,
+    acl.privilege_type,
+    acl.is_grantable,
+    CASE WHEN matrix.object_code <> 'f' OR matrix.creator_oid IS NULL THEN NULL
+         ELSE (
+             NOT EXISTS (
+                 SELECT 1 FROM pg_catalog.pg_default_acl AS global_acl
+                 WHERE global_acl.defaclrole = matrix.creator_oid
+                   AND global_acl.defaclnamespace = 0
+                   AND global_acl.defaclobjtype = 'f'
+             )
+             OR EXISTS (
+                 SELECT 1 FROM pg_catalog.pg_default_acl AS global_acl
+                 CROSS JOIN LATERAL pg_catalog.aclexplode(global_acl.defaclacl) AS global_entry
+                 WHERE global_acl.defaclrole = matrix.creator_oid
+                   AND global_acl.defaclnamespace = 0
+                   AND global_acl.defaclobjtype = 'f'
+                   AND global_entry.grantee = 0
+                   AND global_entry.privilege_type = 'EXECUTE'
+             )
+             OR (matrix.scope_oid <> 0 AND EXISTS (
+                 SELECT 1 FROM pg_catalog.pg_default_acl AS schema_acl
+                 CROSS JOIN LATERAL pg_catalog.aclexplode(schema_acl.defaclacl) AS schema_entry
+                 WHERE schema_acl.defaclrole = matrix.creator_oid
+                   AND schema_acl.defaclnamespace = matrix.scope_oid
+                   AND schema_acl.defaclobjtype = 'f'
+                   AND schema_entry.grantee = 0
+                   AND schema_entry.privilege_type = 'EXECUTE'
+             ))
+         )
+    END AS effective_public_execute_default,
+    CASE
+        WHEN matrix.creator_oid IS NULL THEN 'NOT VERIFIED'
+        WHEN matrix.creator_name = 'postgres'
+             AND matrix.scope_name = 'public'
+             AND acl.grantee IN (0, (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = 'anon'),
+                                      (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = 'authenticated')) THEN 'MIGRATION WILL REVOKE'
+        WHEN matrix.creator_name = 'postgres'
+             AND matrix.scope_oid = 0
+             AND matrix.object_code = 'f'
+             AND acl.grantee = 0
+             AND acl.privilege_type = 'EXECUTE' THEN 'MIGRATION WILL REVOKE'
+        WHEN matrix.creator_name = 'postgres'
+             AND matrix.scope_name = 'storage'
+             AND matrix.default_acl_oid IS NOT NULL
+             AND NOT EXISTS (
+                 SELECT 1
+                 FROM pg_catalog.pg_default_acl AS s
+                 LEFT JOIN LATERAL pg_catalog.aclexplode(s.defaclacl) AS s_acl ON true
+                 LEFT JOIN pg_catalog.pg_roles AS s_grantee ON s_grantee.oid = s_acl.grantee
+                 WHERE s.defaclrole = matrix.creator_oid
+                   AND s.defaclnamespace = matrix.scope_oid
+                   AND (
+                       s.defaclobjtype NOT IN ('r', 'S', 'f')
+                       OR s_acl.grantee IS NULL
+                       OR s_acl.grantee = 0
+                       OR s_grantee.rolname NOT IN ('postgres', 'anon', 'authenticated', 'service_role')
+                       OR s_acl.is_grantable IS DISTINCT FROM false
+                       OR (
+                           s.defaclobjtype = 'r'
+                           AND NOT (
+                               s_acl.privilege_type IN ('SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER')
+                               OR (pg_catalog.current_setting('server_version_num')::integer >= 170000 AND s_acl.privilege_type = 'MAINTAIN')
+                           )
+                       )
+                       OR (
+                           s.defaclobjtype = 'S'
+                           AND s_acl.privilege_type NOT IN ('SELECT', 'UPDATE', 'USAGE')
+                       )
+                       OR (
+                           s.defaclobjtype = 'f'
+                           AND s_acl.privilege_type <> 'EXECUTE'
+                       )
+                   )
+             ) THEN 'SUPABASE-MANAGED BASELINE — PRESERVED.'
+        WHEN matrix.creator_name = 'postgres'
+             AND matrix.scope_name = 'storage'
+             AND matrix.default_acl_oid IS NOT NULL THEN 'BLOCKER'
+        WHEN acl.grantee IN (
+                 SELECT oid FROM pg_catalog.pg_roles WHERE rolname IN ('anon', 'authenticated')
+             ) THEN 'BLOCKER'
+        WHEN acl.grantee = 0 THEN 'BLOCKER'
+        WHEN matrix.object_code = 'f'
+             AND matrix.creator_name = 'postgres'
+             AND matrix.scope_name IN ('<global>', 'public')
+             AND (
+                 NOT EXISTS (
+                     SELECT 1 FROM pg_catalog.pg_default_acl AS global_acl
+                     WHERE global_acl.defaclrole = matrix.creator_oid
+                       AND global_acl.defaclnamespace = 0
+                       AND global_acl.defaclobjtype = 'f'
+                 )
+                 OR EXISTS (
+                     SELECT 1 FROM pg_catalog.pg_default_acl AS global_acl
+                     CROSS JOIN LATERAL pg_catalog.aclexplode(global_acl.defaclacl) AS global_entry
+                     WHERE global_acl.defaclrole = matrix.creator_oid
+                       AND global_acl.defaclnamespace = 0
+                       AND global_acl.defaclobjtype = 'f'
+                       AND global_entry.grantee = 0
+                       AND global_entry.privilege_type = 'EXECUTE'
+                 )
+                 OR (matrix.scope_oid <> 0 AND EXISTS (
+                     SELECT 1 FROM pg_catalog.pg_default_acl AS schema_acl
+                     CROSS JOIN LATERAL pg_catalog.aclexplode(schema_acl.defaclacl) AS schema_entry
+                     WHERE schema_acl.defaclrole = matrix.creator_oid
+                       AND schema_acl.defaclnamespace = matrix.scope_oid
+                       AND schema_acl.defaclobjtype = 'f'
+                       AND schema_entry.grantee = 0
+                       AND schema_entry.privilege_type = 'EXECUTE'
+                 ))
+             ) THEN 'MIGRATION WILL REVOKE'
+        WHEN matrix.object_code = 'f'
+             AND matrix.creator_name = 'postgres'
+             AND matrix.scope_oid <> 0
+             AND matrix.scope_name <> 'public'
+             AND EXISTS (
+                 SELECT 1 FROM pg_catalog.pg_default_acl AS schema_acl
+                 CROSS JOIN LATERAL pg_catalog.aclexplode(schema_acl.defaclacl) AS schema_entry
+                 WHERE schema_acl.defaclrole = matrix.creator_oid
+                   AND schema_acl.defaclnamespace = matrix.scope_oid
+                   AND schema_acl.defaclobjtype = 'f'
+                   AND schema_entry.grantee = 0
+                   AND schema_entry.privilege_type = 'EXECUTE'
+             ) THEN 'BLOCKER: UNCHANGED SCHEMA DEFAULT'
+        WHEN matrix.object_code = 'f'
+             AND matrix.creator_name = 'postgres'
+             AND matrix.scope_oid = 0
+             AND NOT EXISTS (
+                 SELECT 1 FROM pg_catalog.pg_default_acl AS global_acl
+                 WHERE global_acl.defaclrole = matrix.creator_oid
+                   AND global_acl.defaclnamespace = 0
+                   AND global_acl.defaclobjtype = 'f'
+             ) THEN 'MIGRATION WILL REVOKE'
+        ELSE 'PASS'
+    END AS preflight_status
+FROM matrix
+LEFT JOIN LATERAL pg_catalog.aclexplode(matrix.defaclacl) AS acl ON true
+LEFT JOIN pg_catalog.pg_roles AS grantee ON grantee.oid = acl.grantee
+ORDER BY matrix.creator_name, matrix.scope_name, matrix.object_name, grantee, acl.privilege_type;
+
+-- Supabase-managed supabase_admin defaults are internal and are not changed or
+-- treated as an automatic blocker. Inventory actual owned objects in public.
+-- Empty inventory is PASS; an owned object is BLOCKER for extension/admin review;
+-- a missing role/catalog evidence is NOT VERIFIED.
+WITH admin_role AS (
+    SELECT oid FROM pg_catalog.pg_roles WHERE rolname = 'supabase_admin'
+), owned_objects AS (
+    SELECT CASE c.relkind
+               WHEN 'r' THEN 'TABLE' WHEN 'p' THEN 'PARTITIONED TABLE'
+               WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW'
+               WHEN 'S' THEN 'SEQUENCE' WHEN 'f' THEN 'FOREIGN TABLE'
+           END AS object_kind,
+           format('%I.%I', n.nspname, c.relname) AS object_name,
+           extension.extname AS extension_name
+    FROM admin_role a
+    JOIN pg_catalog.pg_class c ON c.relowner = a.oid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'public'
+    LEFT JOIN LATERAL (
+        SELECT e.extname
+        FROM pg_catalog.pg_depend d
+        JOIN pg_catalog.pg_extension e ON e.oid = d.refobjid
+        WHERE d.classid = 'pg_catalog.pg_class'::regclass
+          AND d.objid = c.oid AND d.deptype = 'e'
+        LIMIT 1
+    ) extension ON true
+    WHERE c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
+    UNION ALL
+    SELECT CASE p.prokind WHEN 'p' THEN 'PROCEDURE' WHEN 'a' THEN 'AGGREGATE' WHEN 'w' THEN 'WINDOW FUNCTION' ELSE 'FUNCTION' END,
+           format('%I.%I(%s)', n.nspname, p.proname, pg_catalog.pg_get_function_identity_arguments(p.oid)),
+           extension.extname
+    FROM admin_role a
+    JOIN pg_catalog.pg_proc p ON p.proowner = a.oid
+    JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace AND n.nspname = 'public'
+    LEFT JOIN LATERAL (
+        SELECT e.extname
+        FROM pg_catalog.pg_depend d
+        JOIN pg_catalog.pg_extension e ON e.oid = d.refobjid
+        WHERE d.classid = 'pg_catalog.pg_proc'::regclass
+          AND d.objid = p.oid AND d.deptype = 'e'
+        LIMIT 1
+    ) extension ON true
+)
+SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM admin_role) THEN 'NOT VERIFIED'
+            WHEN EXISTS (SELECT 1 FROM owned_objects) THEN 'BLOCKER'
+            ELSE 'PASS'
+       END AS inventory_status,
+       CASE WHEN NOT EXISTS (SELECT 1 FROM admin_role) THEN 'supabase_admin role is unavailable; ownership inventory cannot be verified.'
+            WHEN EXISTS (SELECT 1 FROM owned_objects) THEN 'Objects require extension/administrator review.'
+            ELSE 'SUPABASE_ADMIN_PUBLIC_OBJECTS: PASS - no actual owned objects are affected in public.'
+       END AS status_detail,
+       owned.object_kind,
+       owned.object_name,
+       COALESCE(owned.extension_name, '<not an extension member>') AS extension_name
+FROM (SELECT 1) seed
+LEFT JOIN owned_objects owned ON true
+ORDER BY owned.object_name;
+
 -- Existing custom default ACL rows for every creator/schema; postgres rows are
 -- included explicitly, while other creators expose additional cross-schema context.
 SELECT
@@ -737,6 +1105,7 @@ WITH relevant_roles(role_name) AS (
       AND n.nspname <> 'information_schema'
 )
 SELECT
+    'EXISTING SEQUENCE OBJECTS'::text AS acl_target_scope,
     sequence_acl.schema_name,
     sequence_acl.sequence_name,
     sequence_acl.schema_name || '.' || sequence_acl.sequence_name AS qualified_sequence_name,
@@ -850,6 +1219,89 @@ WHERE creator.rolname = 'postgres'
   AND n.nspname !~ '^pg_'
   AND n.nspname <> 'information_schema'
 ORDER BY n.nspname, p.proname, p.oid::regprocedure::text, relevant_roles.role_name;
+
+-- Broad, body-free routine inventory for every owner in all non-system schemas.
+-- SECURITY DEFINER routines executable by browser roles are marked NEEDS ADMIN REVIEW.
+WITH relevant_roles(role_name) AS (
+    VALUES ('anon'), ('authenticated'), ('service_role'), ('fairshare_app')
+)
+SELECT
+    n.nspname AS schema_name,
+    pg_catalog.format('%I.%I(%s)', n.nspname, p.proname, pg_catalog.pg_get_function_identity_arguments(p.oid)) AS routine_signature,
+    CASE p.prokind
+        WHEN 'f' THEN 'function'
+        WHEN 'p' THEN 'procedure'
+        WHEN 'a' THEN 'aggregate'
+        WHEN 'w' THEN 'window function'
+        ELSE 'unknown (' || p.prokind::text || ')'
+    END AS object_kind,
+    owner_role.rolname AS owner,
+    p.prosecdef AS security_definer,
+    p.proconfig,
+    COALESCE(
+        (SELECT setting FROM unnest(COALESCE(p.proconfig, ARRAY[]::text[])) AS cfg(setting)
+         WHERE setting LIKE 'search_path=%' LIMIT 1),
+        '<not explicitly set>'
+    ) AS search_path_setting,
+    CASE p.provolatile WHEN 'i' THEN 'IMMUTABLE' WHEN 's' THEN 'STABLE' WHEN 'v' THEN 'VOLATILE' END AS volatility,
+    lang.lanname AS language,
+    p.proacl AS explicit_acl,
+    EXISTS (
+        SELECT 1
+        FROM pg_catalog.aclexplode(COALESCE(p.proacl, pg_catalog.acldefault('f', p.proowner))) AS acl
+        WHERE acl.grantee = 0 AND acl.privilege_type = 'EXECUTE'
+    ) AS public_execute_entry,
+    relevant_roles.role_name,
+    CASE WHEN role.oid IS NULL THEN NULL
+         ELSE pg_catalog.has_function_privilege(role.oid, p.oid, 'EXECUTE')
+    END AS effective_execute,
+    TRUE AS is_non_system_schema,
+    (owner_role.rolname <> 'postgres') AS owner_is_not_postgres,
+    CASE WHEN p.prosecdef AND relevant_roles.role_name IN ('anon', 'authenticated') AND role.oid IS NOT NULL
+              AND pg_catalog.has_function_privilege(role.oid, p.oid, 'EXECUTE')
+         THEN 'NEEDS ADMIN REVIEW'
+         ELSE 'NO BROWSER EXECUTE REVIEW FLAG'
+    END AS security_definer_browser_review
+FROM pg_catalog.pg_proc AS p
+JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
+JOIN pg_catalog.pg_roles AS owner_role ON owner_role.oid = p.proowner
+JOIN pg_catalog.pg_language AS lang ON lang.oid = p.prolang
+CROSS JOIN relevant_roles
+LEFT JOIN pg_catalog.pg_roles AS role ON role.rolname = relevant_roles.role_name
+WHERE n.nspname !~ '^pg_'
+  AND n.nspname <> 'information_schema'
+ORDER BY n.nspname, p.proname, routine_signature, relevant_roles.role_name;
+
+-- Detail query for a selected routine after reviewing the broad inventory.
+-- Replace the one signature below with the exact routine_signature to inspect.
+-- This explicitly selected query reads a body but never invokes the routine.
+WITH selected(routine_signature) AS (
+    VALUES ('public.fn_task_progress(uuid)'::text)
+)
+SELECT
+    selected.routine_signature AS requested_signature,
+    routine.oid IS NOT NULL AS routine_found,
+    routine.schema_name,
+    routine.routine_name,
+    routine.object_kind,
+    routine.owner,
+    routine.security_definer,
+    routine.proconfig,
+    CASE WHEN routine.oid IS NULL THEN NULL ELSE pg_catalog.pg_get_functiondef(routine.oid) END AS selected_definition
+FROM selected
+LEFT JOIN LATERAL (
+    SELECT p.oid,
+           n.nspname AS schema_name,
+           p.proname AS routine_name,
+           CASE p.prokind WHEN 'p' THEN 'procedure' WHEN 'a' THEN 'aggregate' WHEN 'w' THEN 'window function' ELSE 'function' END AS object_kind,
+           pg_catalog.pg_get_userbyid(p.proowner) AS owner,
+           p.prosecdef AS security_definer,
+           p.proconfig
+    FROM pg_catalog.pg_proc AS p
+    JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
+    WHERE pg_catalog.format('%I.%I(%s)', n.nspname, p.proname, pg_catalog.pg_get_function_identity_arguments(p.oid))
+          = selected.routine_signature
+) AS routine ON true;
 
 -- Installed extension inventory plus safe presence checks for optional schedulers.
 SELECT

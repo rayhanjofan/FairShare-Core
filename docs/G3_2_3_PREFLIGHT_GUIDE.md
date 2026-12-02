@@ -13,7 +13,7 @@ Preflight ini bukan persetujuan deploy dan tidak membuktikan semua consumer tela
 - Simpan hasil hanya di lokasi review administrator dengan akses terbatas. Jangan menyertakan password, token, nilai `.env`, atau function definition mentah di laporan umum.
 - Sediakan waktu untuk memeriksa semua schema, extension, jobs, consumer Data API/RPC, dan proses deployment yang membuat fungsi sebagai role `postgres`.
 
-Query file ini hanya `SELECT`/`WITH` atas katalog PostgreSQL. Tidak ada statement DDL/DML, transaction-control, atau pemanggilan fungsi aplikasi. Nilai `transaction_read_only` pada bagian 1 hanya melaporkan status sesi saat itu; file tidak mengubah mode sesi. Ada 30 statement: 29 statement dasar yang kompatibel dengan PostgreSQL 15+ dan 1 statement `MAINTAIN` tambahan yang hanya dijalankan pada PostgreSQL 18+.
+Query file ini hanya `SELECT`/`WITH` atas katalog PostgreSQL. Tidak ada statement DDL/DML, transaction-control, atau pemanggilan fungsi aplikasi. Nilai `transaction_read_only` pada bagian 1 hanya melaporkan status sesi saat itu; file tidak mengubah mode sesi. Ada 37 statement: 34 statement dasar yang kompatibel dengan PostgreSQL 15+, dua pemeriksaan membership khusus PostgreSQL 16+, dan satu statement `MAINTAIN` khusus PostgreSQL 17+.
 
 ## 3. Membuka Supabase SQL Editor
 
@@ -31,13 +31,13 @@ Jalankan berurutan:
 
 1. **Database Identity dan Version** — catat identitas database/sesi, versi, status read-only sesi, versi minimal PostgreSQL 15, atribut role saat ini, dan apakah role saat ini tampak berwenang mengelola objek milik `postgres`.
 2. **Status Migration 005** — jalankan setiap subquery 2a–2h. Cocokkan empat tabel, seluruh kolom, constraints, index, composite unique key `tasks(id, task_type)`, serta constraint relasi `github_repositories` dengan `task_type='github'`.
-3. **Role `fairshare_app`** — periksa keberadaan role, atribut, `CONNECT`, `public.USAGE`, membership langsung dan rantai membership. Rantai menunjukkan reachability membership, bukan otomatis privilege inheritance; evaluasi `rolinherit` dan aturan versi server. Subquery membership `service_role` menunjukkan apakah role tersebut menjadi anggota `anon`, `authenticated`, atau `fairshare_app`.
-4. **Effective Privileges** — catat hasil ownership/relation-kind dan matrix hak efektif per role, objek, dan privilege. Jalankan detail ACL kolom. Jika versi server 18 atau lebih baru, jalankan statement `MAINTAIN` bersyarat; lewati pada PostgreSQL 15–17.
+3. **Role dan membership** — periksa `fairshare_app`, atribut, `CONNECT`, `public.USAGE`, membership `fairshare_app` pada kedua arah, membership `service_role` ke role yang ACL-nya dibatasi, dan isolasi browser → `service_role`. Rantai menunjukkan reachability membership; tinjau juga privilege yang diwarisi. Jalankan kedua statement opsi membership hanya pada PostgreSQL 16+; keduanya melaporkan `INHERIT`, `SET`, dan `ADMIN` bila relevan.
+4. **Effective Privileges** — catat hasil ownership/relation-kind dan matrix hak efektif per role, objek, dan privilege. Jalankan detail ACL kolom. Jika versi server 17 atau lebih baru, jalankan statement `MAINTAIN` bersyarat; lewati pada PostgreSQL 15–16.
 5. **RLS dan Policy** — simpan flags RLS/force, permissive/restrictive, roles, command, USING, dan WITH CHECK untuk seluruh target migration 006. Jalankan validasi bentuk policy migration 006; policy bernama sama tetapi `RESTRICTIVE` bukan policy yang valid. Catat restrictive policy lain yang berlaku bagi `fairshare_app` sebagai BLOCKER hingga ditinjau administrator. Query tambahan menginventarisasi semua table-like relation di schema `public`.
-6. **Function Security** — periksa signature, owner, `SECURITY DEFINER`, `proconfig`/`search_path`, volatility, language, ACL, dan EXECUTE efektif. Query pertama mengambil definisi fungsi; lihat peringatan khusus di bawah.
-7. **Default Privileges dan Existing Sequence ACL** — periksa seluruh baris custom default ACL dan matriks scope global/schema `public` untuk creator `postgres`, mencakup tabel, sequence, dan function. Jalankan inventaris ACL sequence existing pada semua schema non-system.
+6. **Function Security** — gunakan inventory body-free untuk seluruh routine di semua schema non-system dan semua owner. Ia menampilkan signature, kind, owner, `SECURITY DEFINER`, `proconfig`/`search_path`, volatility, language, ACL, PUBLIC EXECUTE, dan EXECUTE efektif. Routine `SECURITY DEFINER` yang dapat dieksekusi role browser diberi tanda `NEEDS ADMIN REVIEW`. Query detail terpisah hanya mengambil definisi signature yang dipilih manual; jangan menempelkan body ke laporan.
+7. **Default Privileges dan Existing Sequence ACL** — periksa matrix global dan seluruh schema non-system untuk creator `postgres` mencakup TABLES/VIEWS, SEQUENCES, dan FUNCTIONS/ROUTINES. Default ACL `supabase_admin` adalah konfigurasi internal Supabase yang tidak diubah dan bukan blocker otomatis. Statement berikutnya menginventarisasi tabel, view, materialized view, sequence, foreign table, serta function di `public` yang benar-benar dimiliki `supabase_admin`, berikut extension pemiliknya: objek kosong = PASS; objek ditemukan = BLOCKER untuk review extension/admin; role atau katalog tidak tersedia = NOT VERIFIED. Jalankan inventaris ACL sequence existing pada semua schema non-system.
 8. **Analytics Views** — periksa keberadaan, jenis, owner, `reloptions`, definisi, `security_invoker`, dan SELECT efektif pada tiga view.
-9. **Potensi Dampak Lintas-Schema** — periksa schema non-system, function milik `postgres`, privilege EXECUTE efektif, extension, dan keberadaan katalog scheduler opsional.
+9. **Potensi Dampak Lintas-Schema** — periksa schema non-system, seluruh routine lintas-owner, privilege EXECUTE efektif, extension, dan keberadaan katalog scheduler opsional.
 
 Jalankan satu statement per eksekusi supaya setiap result set dapat dicatat dengan jelas. Bila SQL Editor menolak akses katalog atau query, hentikan bagian tersebut dan tandai `NOT VERIFIED`; jangan mengganti query dengan statement yang mengubah database.
 
@@ -82,23 +82,54 @@ Statement ACL kolom menampilkan grant dari `pg_attribute.attacl` dan table/view 
 
 Inventaris sequence melaporkan ACL eksplisit dan privilege efektif untuk `service_role`, `anon`, `authenticated`, serta `fairshare_app`. Migration 006 hanya mengubah default privilege sequence untuk objek baru yang dibuat `postgres`; `ALTER DEFAULT PRIVILEGES` tidak mengubah ACL sequence yang sudah ada. Karena migration tidak menetapkan target ACL sequence existing, sequence existing dengan akses PUBLIC/browser atau kebutuhan service_role yang belum dipastikan adalah **BLOCKER** sampai administrator memutuskan kebutuhan consumer dan remediasi lokal yang tepat. Jangan menganggap perubahan default ACL sebagai perbaikan untuk sequence existing.
 
-Statement PostgreSQL 18+ menggunakan `has_table_privilege(..., 'MAINTAIN')`, sesuai perlakuan khusus migration 006. Jangan jalankan statement tersebut bila `server_version_num` di bawah `180000`.
+Statement PostgreSQL 17+ menggunakan `has_table_privilege(..., 'MAINTAIN')`, sesuai perlakuan migration 006. Jangan jalankan statement tersebut bila `server_version_num` di bawah `170000`.
 
 ### Runtime role verifier
 
-Setelah preflight dan persetujuan administrator, `scripts/verify_fairshare_runtime_role.php` dapat dijalankan secara terpisah untuk memeriksa role koneksi aplikasi. Verifier memeriksa `anon` dan `authenticated` terhadap semua 12 tabel dan 3 analytics views, semua tujuh privilege relasi, serta SELECT/INSERT/UPDATE/REFERENCES tingkat kolom. Ia juga memvalidasi bentuk tepat policy PERMISSIVE dan memberi WARNING/blocker untuk restrictive policy lain yang berlaku. Pemeriksaan privilege efektif PostgreSQL mencakup grant dari PUBLIC. Pada PostgreSQL 18+, verifier menambah pemeriksaan MAINTAIN; versi 15–17 melewatinya. Objek hilang adalah FAIL; privilege yang tidak terverifikasi adalah WARNING. Kedua status menghasilkan exit code nonzero. Jalankan verifier hanya pada sesi yang diotorisasi karena ia membuat koneksi baca-saja.
+Setelah preflight dan persetujuan administrator, `scripts/verify_fairshare_runtime_role.php` dapat dijalankan secara terpisah untuk memeriksa role koneksi aplikasi. Verifier memeriksa `anon` dan `authenticated` terhadap semua 12 tabel dan 3 analytics views, privilege relasi, privilege kolom, policy, serta default ACL objek masa depan milik `postgres`. Default ACL internal `supabase_admin` tidak diaudit sebagai syarat untuk diubah; verifier mengecek objek aktual milik role itu di `public`. Pada PostgreSQL 17+, verifier juga memeriksa MAINTAIN; PostgreSQL 15–16 melewatinya. Default berisiko adalah FAIL; evidence katalog yang tidak terbaca adalah NOT VERIFIED/WARNING dan menghasilkan exit code nonzero. Jalankan verifier hanya pada sesi yang diotorisasi karena ia membuat koneksi baca-saja.
 
 ### Grant option dan dependent grants
 
-Migration 006 mematerialisasi privilege PUBLIC yang efektif bagi `service_role` dengan grant option yang sama untuk table/view, function EXECUTE, default function ACL global, dan default ACL schema `public` untuk tables/sequences/functions. Grant column-only tetap diberikan hanya pada kolom yang sama. ACL browser/PUBLIC tetap dicabut sesuai tujuan migration.
+Migration 006 mematerialisasi privilege PUBLIC yang efektif bagi `service_role` dengan grant option yang sama untuk table/view, function EXECUTE, default function ACL global, dan default ACL schema `public` milik `postgres` untuk tables/sequences/functions. Grant column-only tetap diberikan hanya pada kolom yang sama. ACL browser/PUBLIC yang termasuk scope migration dicabut sesuai tujuan migration. Migration tidak mengubah default ACL `supabase_admin`.
+
+### Supabase-managed default ACL dan objek `supabase_admin`
+
+Fakta Supabase yang diberikan menyatakan default ACL `supabase_admin` merupakan konfigurasi internal yang tidak dapat diubah oleh role `postgres`, dan hanya berlaku untuk objek yang dibuat oleh creator tersebut. Bukti PostgreSQL 17.11 juga menyatakan sesi `postgres` bukan superuser, bukan anggota `supabase_admin`, dan tidak memiliki SET ROLE. Migration 006 tidak membaca atau mengubah default ACL itu dan tidak memblokir hanya karena konfigurasi internalnya ada.
+
+Preflight tetap memeriksa default ACL `postgres` terhadap matriks FairShare. Secara terpisah, preflight menginventarisasi semua tabel, view/materialized view, sequence, foreign table, dan function di schema `public` yang benar-benar dimiliki `supabase_admin`, serta menghubungkannya dengan extension bila ada. Inventaris kosong menghasilkan `SUPABASE_ADMIN_PUBLIC_OBJECTS: PASS`; objek yang ditemukan menjadi BLOCKER untuk pemeriksaan extension/administrator sebelum migration; kegagalan membaca role/katalog menjadi NOT VERIFIED. Temuan yang diberikan saat ini menyatakan extension dan objek milik `supabase_admin` di `public` tidak ditemukan, tetapi jalankan kembali preflight pada waktu audit.
+
+Objek extension baru harus dipasang di schema `extensions` bila extension mendukung penempatan tersebut. Pastikan schema `extensions` dimiliki role terkelola dan tidak memberi hak CREATE kepada role yang tidak tepercaya. Jangan memindahkan atau menghapus extension yang sudah terpasang, terutama tanpa memastikan relocatable-nya. Ulangi inventory setiap kali extension diaktifkan, dipindahkan, atau di-upgrade. Ini mengendalikan risiko objek aktual di `public`; ia tidak mengubah default internal Supabase.
+
+### Supabase Storage Baseline Exception (`postgres` / schema `storage`)
+
+Pada PostgreSQL 17.11 live preflight Supabase FairShare, creator role `postgres` pada schema `storage` memiliki default ACL bawaan init script Supabase Storage (`00000000000002-storage-schema.sql`):
+- **TABLES / VIEWS**: `postgres`, `anon`, `authenticated`, `service_role` dengan `SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER` (dan `MAINTAIN` pada PostgreSQL 17+), tanpa `GRANT OPTION`.
+- **SEQUENCES**: `postgres`, `anon`, `authenticated`, `service_role` dengan `SELECT, UPDATE, USAGE`, tanpa `GRANT OPTION`.
+- **FUNCTIONS / ROUTINES**: `postgres`, `anon`, `authenticated`, `service_role` dengan `EXECUTE`, tanpa `GRANT OPTION`.
+
+Migration 006 dan preflight tidak mencabut atau mengubah default ACL schema `storage` tersebut. Pengecualian ketat diterapkan **hanya** untuk `creator = postgres` dan `schema = storage` apabila tidak ada grant `PUBLIC`, tidak ada `GRANT OPTION`, tidak ada grantee lain, dan tidak ada privilege tambahan (`MAINTAIN` hanya diizinkan pada PostgreSQL 17+). Baseline yang cocok menghasilkan `SUPABASE_MANAGED_STORAGE_BASELINE: PASS` pada migration 006 dan `SUPABASE-MANAGED BASELINE — PRESERVED.` pada preflight; ketidaksesuaian menghasilkan `BLOCKER`; kegagalan membaca katalog menghasilkan `NOT VERIFIED`. Schema non-public lain tetap diblokir bila terdapat default ACL untuk role browser atau `PUBLIC`, dan baseline `storage` ini wajib diperiksa ulang setiap kali konfigurasi atau versi Supabase berubah.
 
 Pencabutan tidak memakai `CASCADE`. PostgreSQL dapat menolak REVOKE bila ada dependent privilege grant yang berasal dari grant option tersebut; transaction migration akan gagal dan rollback, sehingga dependent grant tidak dihapus otomatis. Perlakukan kegagalan itu sebagai **BLOCKER**: administrator perlu meninjau grant chain dan menyetujui langkah terpisah sebelum mencoba ulang. Jangan menambahkan `CASCADE` untuk melewati blocker.
+
+### Membership role dan inventory routine
+
+Migration 006 berhenti dengan exception `Preflight BLOCKER` jika menemukan membership langsung atau tidak langsung pada kedua arah; migration tidak mencabut atau mengubah membership. Runtime verifier memberi FAIL/nonzero untuk membership tersebut, dan WARNING/nonzero bila bukti katalog tidak lengkap. PostgreSQL 16 menambah opsi membership per-edge `inherit_option` dan `set_option` serta mode pemeriksaan `pg_has_role(..., 'SET')`; PostgreSQL 15 hanya memakai mode `MEMBER` dan `USAGE`. Karena itu statement opsi membership harus dilewati pada server 15.
+
+Jika hasil inventory menunjukkan `fairshare_app` terkait membership pada salah satu arah, tandai **BLOCKER** dan minta administrator meninjau edge langsung, rantai membership, role attributes, serta opsi `INHERIT`/`SET` yang tersedia. Jangan menghapus atau mengubah membership otomatis.
+
+#### Isolasi browser ke `service_role`
+
+Migration 006 memeriksa dua arah yang berbeda. `service_role` → `anon`/`authenticated`/`fairshare_app` mendeteksi apakah service role menjadi anggota role yang ACL-nya akan dipersempit. Pemeriksaan tambahan `anon`/`authenticated` → `service_role` mendeteksi browser role yang dapat memperoleh kewenangan service role. Kedua arah berisiko terhadap least privilege, tetapi arah browser → service role secara khusus dapat membuka hak service role ke sesi browser; kedua kondisi harus dibersihkan oleh administrator sebelum deploy.
+
+`pg_has_role(..., 'MEMBER')` mendeteksi membership langsung maupun rantai membership, termasuk kemampuan `SET ROLE`; `USAGE` menunjukkan privilege role yang diwarisi/tersedia segera; `SET` (PostgreSQL 16+) memeriksa kemampuan berpindah ke role. Pada PostgreSQL 15–17 query dasar tidak menyebut mode `SET` dan tidak mengakses kolom membership baru. Dua query khusus PG16+ harus dilewati di PostgreSQL 15. Bila role tidak ada atau tidak terlihat, hasilnya **NOT VERIFIED**; membership atau akses browser ke `service_role` adalah **BLOCKER**. Preflight menampilkan detail direct edge jika ada, tetapi direct-edge tidak ditemukan bukan bukti bahwa rantai tidak ada.
+
+Inventory routine mencakup function dan procedure lintas-owner di schema non-system, termasuk SECURITY DEFINER yang tidak dimiliki `postgres`. Baris `NEEDS ADMIN REVIEW` adalah indikator untuk menilai body, search_path/`proconfig`, referensi schema eksplisit, hak owner, input/parameter, kebutuhan bisnis, dan apakah routine sengaja diekspos lewat RPC/API. Indikator ini bukan putusan bahwa setiap SECURITY DEFINER berbahaya. Inventory tidak mengambil body routine; gunakan query detail terpisah secara selektif setelah reviewer menentukan signature yang perlu dibaca.
 
 ## 6. PASS, WARNING, BLOCKER, NOT VERIFIED
 
 - **PASS** — query selesai; target migration, hak efektif, preservation privilege/grant option `service_role`, policy PERMISSIVE yang tepat, restrictive policy, dan sequence ACL ditinjau; tidak ada perubahan yang belum disetujui.
 - **WARNING** — delta baseline dipahami dan disetujui atau risiko residual memiliki owner/tindak lanjut. PUBLIC/browser ACL pada sequence existing tetap memerlukan keputusan eksplisit karena migration 006 tidak mengubahnya.
-- **BLOCKER** — syarat migration tidak terpenuhi atau dampak keamanan belum disetujui. Termasuk grant option service_role yang tidak terbukti dipertahankan, dependency grant yang membuat REVOKE gagal, policy target hilang/salah termasuk RESTRICTIVE bernama sama, restrictive policy lain untuk `fairshare_app` yang belum ditinjau, ACL sequence existing yang belum diputuskan, versi di bawah PostgreSQL 15, role berisiko, prasyarat migration 005, dan dampak default ACL global yang belum disetujui. Selesaikan blocker sebelum migration 006.
+- **BLOCKER** — syarat migration tidak terpenuhi atau dampak keamanan belum disetujui. Termasuk browser role memiliki membership/USAGE/SET ke `service_role`, membership `fairshare_app` pada salah satu arah, grant option service_role yang tidak terbukti dipertahankan, dependency grant yang membuat REVOKE gagal, policy target hilang/salah termasuk RESTRICTIVE bernama sama, restrictive policy lain untuk `fairshare_app` yang belum ditinjau, SECURITY DEFINER browser-executable yang belum ditinjau, ACL sequence existing yang belum diputuskan, versi di bawah PostgreSQL 15, role berisiko, prasyarat migration 005, dan dampak default ACL global yang belum disetujui. Selesaikan blocker sebelum migration 006.
 - **NOT VERIFIED** — query tidak dapat dijalankan, objek/role tidak terlihat oleh sesi, history tidak tersedia, atau consumer/efek ACL tidak dapat dipastikan. Jangan ubah status ini menjadi PASS berdasarkan asumsi.
 
 Catatan interpretasi:
@@ -111,7 +142,7 @@ Catatan interpretasi:
 
 ## 7. Function review dan batas akses output
 
-Query fungsi tidak memanggil `fn_task_progress(uuid)` ataupun `fn_group_wei_summary(uuid)`. `pg_get_functiondef()` hanya membaca definisi. Jalankan bagian ini hanya dalam sesi review DBA yang dibatasi, karena definisi function dapat saja mengandung literal sensitif.
+Inventory umum tidak memanggil routine dan tidak mengambil body. Query detail `pg_get_functiondef()` hanya membaca definisi routine yang signature-nya dipilih; jalankan secara selektif dalam sesi review DBA yang dibatasi, karena definisi dapat memuat literal sensitif.
 
 Untuk `fn_task_progress(uuid)`, administrator perlu membaca dan menilai secara manual:
 

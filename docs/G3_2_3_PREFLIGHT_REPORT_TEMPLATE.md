@@ -46,10 +46,21 @@
 | Role ada dan `rolcanlogin` | NOT VERIFIED | |
 | `rolsuper`, `rolcreatedb`, `rolcreaterole`, `rolreplication`, `rolbypassrls` | NOT VERIFIED | |
 | `rolinherit` | NOT VERIFIED | |
-| Membership langsung dan membership graph | NOT VERIFIED | |
+| Membership langsung/tidak langsung, `fairshare_app` menjadi anggota role lain | NOT VERIFIED | Catat arah, role, INHERIT/SET/ADMIN options jika tersedia. |
+| Role lain menjadi anggota `fairshare_app` | NOT VERIFIED | Setiap arah membership memerlukan review administrator. |
+| PostgreSQL 16+ membership `inherit_option` / `set_option` | NOT VERIFIED | Lewati query khusus pada PostgreSQL 15. |
 | `service_role` tidak menjadi anggota role terdampak | NOT VERIFIED | |
 | CONNECT database | NOT VERIFIED | |
 | USAGE schema `public` | NOT VERIFIED | |
+
+### Browser-to-service_role isolation
+
+| Browser role | Browser role exists | service_role exists | MEMBER (direct/indirect) | USAGE | SET (PG16+) | Direct membership details | Status |
+|---|---|---|---|---|---|---|---|
+| `anon` | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED | PASS / BLOCKER / NOT VERIFIED |
+| `authenticated` | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED | PASS / BLOCKER / NOT VERIFIED |
+
+`MEMBER` atau akses `USAGE`/`SET` browser ke `service_role` adalah BLOCKER. Role yang hilang/tidak terlihat adalah NOT VERIFIED. Bedakan hasil ini dari pemeriksaan arah `service_role` menjadi anggota browser role.
 
 ## Grant matrix
 
@@ -101,6 +112,14 @@ Policy `fairshare_app_backend_full_access` valid hanya bila PERMISSIVE, FOR ALL,
 RLS aktif tidak berarti data otomatis aman. Catat ACL, owner, membership dan policy bersama-sama.
 
 ## Function security review
+
+### Broad routine inventory (semua owner, schema non-system)
+
+| Signature | Kind | Owner | SECURITY DEFINER | `proconfig` / `search_path` | Volatility / language | PUBLIC EXECUTE | EXECUTE anon | EXECUTE authenticated | EXECUTE service_role | EXECUTE fairshare_app | Browser SECURITY DEFINER review | Status |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `[schema.routine(args)]` | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED | NOT VERIFIED | PASS / NEEDS ADMIN REVIEW / NOT VERIFIED | |
+
+Untuk setiap routine SECURITY DEFINER yang executable oleh `anon` atau `authenticated`, catat tinjauan administrator terhadap body, search_path, schema qualification, hak owner, input/parameter, dan kebutuhan RPC/API. `NEEDS ADMIN REVIEW` adalah indikator pemeriksaan, bukan temuan otomatis bahwa routine berbahaya. Inventory umum tidak memuat body; definisi hanya dibaca melalui query detail untuk signature yang dipilih.
 
 | Signature | Ada | Owner | SECURITY DEFINER | `search_path` / `proconfig` | Volatility / language | ACL dan EXECUTE efektif | Status |
 |---|---|---|---|---|---|---|---|

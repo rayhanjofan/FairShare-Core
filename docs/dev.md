@@ -1,4 +1,4 @@
-﻿# Panduan Developer FairShare
+# Panduan Developer FairShare
 
 Aplikasi menggunakan PHP native dan PostgreSQL/Supabase melalui PDO. Pastikan PHP CLI yang digunakan memiliki ekstensi `pdo_pgsql` aktif.
 
@@ -41,7 +41,9 @@ Pemeriksaan runtime tersedia di `/healthcheck.php`. Tes alur yang memerlukan dat
 
 Data aplikasi inti berada pada tabel `public.users`, `public.groups`, `public.group_members`, `public.tasks`, dan `public.telemetry_logs`. Referensi schema ada di `data/schema.sql`; migration historis berada di `data/migrations/` dan `database/migrations/`.
 
-Jangan menjalankan schema atau migration pada database yang sudah digunakan tanpa meninjau struktur aktual, dampak perubahan, backup, dan prosedur deployment. `data/supabase_permissions.sql` adalah referensi izin dan perlu disesuaikan dengan role serta kebijakan lingkungan sebelum dipakai.
+Jangan menjalankan schema atau migration pada database yang sudah digunakan tanpa meninjau struktur aktual, dampak perubahan, backup, dan prosedur deployment. `data/supabase_permissions.sql` dan `database/sql/supabase_permissions.sql` adalah script permission lama yang deprecated dan sengaja gagal tanpa mengubah privilege. Jangan menjalankannya. Gunakan migration 006 yang telah ditinjau melalui prosedur deployment resmi untuk menerapkan matriks least-privilege; jangan mengganti grant migration dengan grant manual yang lebih luas.
+
+Migration 006 tidak mengubah default ACL internal `supabase_admin` dan tidak memblokir hanya karena ACL tersebut ada. Sebelum mutasi ACL, migration menginventarisasi objek yang benar-benar dimiliki `supabase_admin` di schema `public`: inventaris kosong lulus, objek yang ditemukan memerlukan review extension/administrator, dan katalog yang tidak dapat dibaca berstatus NOT VERIFIED. Koneksi `postgres` tidak diasumsikan berwenang mengubah default internal tersebut. Extension relocatable yang baru dipasang diarahkan ke schema `extensions`; extension existing atau non-relocatable tidak dipindahkan otomatis. Ulangi inventory saat extension diaktifkan, dipindahkan, atau di-upgrade. `MAINTAIN` tersedia sejak PostgreSQL 17.
 
 ## Catatan integrasi dan kontribusi
 

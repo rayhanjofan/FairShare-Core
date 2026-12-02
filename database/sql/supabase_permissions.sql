@@ -1,6 +1,9 @@
--- Jalankan melalui Supabase SQL Editor dengan akun yang berwenang.
--- Pastikan role fairshare_app sudah dibuat terlebih dahulu.
--- Tidak mengubah atau menghapus isi tabel.
-GRANT CONNECT ON DATABASE postgres TO fairshare_app;
-GRANT USAGE ON SCHEMA public TO fairshare_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO fairshare_app;
+-- Deprecated: do not run this legacy permission script.
+-- Apply the reviewed database/migrations/006_harden_fairshare_database_security.sql
+-- through the approved migration process instead. This file intentionally fails
+-- closed so it cannot restore broad privileges after migration 006.
+DO $deprecated_permissions_script$
+BEGIN
+    RAISE EXCEPTION 'Deprecated permission script: use the reviewed migration 006 process; no privileges were changed.';
+END
+$deprecated_permissions_script$;

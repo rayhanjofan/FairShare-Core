@@ -57,6 +57,12 @@ If the global impact is not approved, defer migration 006 as drafted. A narrower
 
 The cutover guide now contains read-only catalog queries for global/schema-specific function defaults, existing postgres-owned functions, and `fn_task_progress(uuid)`. Those queries were not executed.
 
+### G3.2.3.7 follow-up: creator-specific default ACL gate
+
+The later supplied PostgreSQL 17.11 audit reports broad schema-specific default ACLs owned by both `postgres` and `supabase_admin`. The session is `postgres`, non-superuser, `CREATEROLE=true`, and has no `MEMBER`/`USAGE`/`SET` membership in `supabase_admin`; no direct membership edge was found. This does not prove authority to alter defaults owned by `supabase_admin`.
+
+Migration 006 changes defaults only for `postgres`; it does not attempt to alter `supabase_admin`. Its current local source must fail before ACL mutation while browser/PUBLIC defaults from `supabase_admin` remain risky or evidence cannot be verified. Remediation of `supabase_admin` is a separate administrator/creator-authorized step. `MAINTAIN` is a PostgreSQL 17 privilege; preflight/runtime checks use the 17+ gate. No live database change or query was performed for this follow-up.
+
 ## Manual `fn_task_progress(uuid)` review
 
 The cutover guide's read-only query returns the exact signature, owner and owner role flags, `prosecdef`, `proconfig`/search path, ACL, and definition using `pg_catalog`. It does not call the function. Administrator review should confirm:

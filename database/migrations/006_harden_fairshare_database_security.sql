@@ -10,6 +10,9 @@ DO $preflight$
 DECLARE
     app_oid OID := to_regrole('fairshare_app');
     postgres_oid OID := to_regrole('postgres');
+    supabase_admin_oid OID := to_regrole('supabase_admin');
+    public_schema_oid OID := to_regnamespace('public');
+    storage_schema_oid OID := to_regnamespace('storage');
     service_oid OID := to_regrole('service_role');
     anon_oid OID := to_regrole('anon');
     authenticated_oid OID := to_regrole('authenticated');
@@ -24,9 +27,36 @@ DECLARE
     app_createdb BOOLEAN;
     app_createrole BOOLEAN;
     app_replication BOOLEAN;
-    app_has_membership BOOLEAN;
+    app_inherit BOOLEAN;
+    app_direct_outbound BOOLEAN;
+    app_direct_inbound BOOLEAN;
+    app_member_outbound BOOLEAN;
+    app_member_inbound BOOLEAN;
+    app_usage_outbound BOOLEAN;
+    app_usage_inbound BOOLEAN;
+    app_set_outbound BOOLEAN := FALSE;
+    app_set_inbound BOOLEAN := FALSE;
+    has_verified_postgres_admin_membership BOOLEAN := FALSE;
+    anon_service_member BOOLEAN := FALSE;
+    authenticated_service_member BOOLEAN := FALSE;
+    anon_service_usage BOOLEAN := FALSE;
+    authenticated_service_usage BOOLEAN := FALSE;
+    anon_service_set BOOLEAN := FALSE;
+    authenticated_service_set BOOLEAN := FALSE;
     current_is_superuser BOOLEAN;
     global_browser_acl BOOLEAN;
+    supabase_admin_public_objects TEXT;
+    storage_baseline_present BOOLEAN := FALSE;
+    storage_baseline_mismatch BOOLEAN := FALSE;
+    storage_mismatch_object_type TEXT;
+    storage_mismatch_grantee TEXT;
+    storage_mismatch_privilege TEXT;
+    storage_mismatch_grantable BOOLEAN;
+    postgres_other_schema_default_risk BOOLEAN;
+    default_acl_scope TEXT;
+    default_acl_object_type TEXT;
+    default_acl_grantee TEXT;
+    default_acl_privilege TEXT;
     target_tables TEXT[] := ARRAY[
         'users', 'groups', 'group_members', 'tasks', 'telemetry_logs',
         'notifications', 'otp_codes', 'user_integrations',
@@ -43,6 +73,9 @@ BEGIN
     IF postgres_oid IS NULL THEN
         RAISE EXCEPTION 'Preflight failed: role postgres does not exist';
     END IF;
+    IF public_schema_oid IS NULL THEN
+        RAISE EXCEPTION 'Preflight failed: schema public does not exist; default ACL scope is NOT VERIFIED';
+    END IF;
     IF service_oid IS NULL THEN
         RAISE EXCEPTION 'Preflight failed: Supabase role service_role does not exist; current service-role access cannot be preserved safely';
     END IF;
@@ -50,8 +83,8 @@ BEGIN
         RAISE EXCEPTION 'Preflight failed: expected Supabase roles anon and authenticated';
     END IF;
 
-    SELECT rolcanlogin, rolsuper, rolbypassrls, rolcreatedb, rolcreaterole, rolreplication
-      INTO app_can_login, app_superuser, app_bypassrls, app_createdb, app_createrole, app_replication
+    SELECT rolcanlogin, rolsuper, rolbypassrls, rolcreatedb, rolcreaterole, rolreplication, rolinherit
+      INTO app_can_login, app_superuser, app_bypassrls, app_createdb, app_createrole, app_replication, app_inherit
     FROM pg_catalog.pg_roles
     WHERE oid = app_oid;
 
@@ -64,17 +97,123 @@ BEGIN
         RAISE EXCEPTION 'Preflight failed: fairshare_app must LOGIN and must not be SUPERUSER, BYPASSRLS, CREATEDB, CREATEROLE, or REPLICATION';
     END IF;
 
-    SELECT EXISTS (
-        SELECT 1 FROM pg_catalog.pg_auth_members WHERE member = app_oid
-    ) INTO app_has_membership;
-    IF app_has_membership THEN
-        RAISE EXCEPTION 'Preflight failed: fairshare_app has role memberships; review and remove privilege-escalating memberships manually';
+    -- On PostgreSQL 16+, allow only the exact Supabase-managed administrative edge
+    -- (fairshare_app granted to postgres by supabase_admin with ADMIN OPTION only,
+    -- INHERIT FALSE, SET FALSE). Never exempt any other inbound or outbound edge,
+    -- and ignore implicit superuser pg_has_role() results that lack pg_auth_members rows.
+    IF current_setting('server_version_num')::INTEGER >= 160000 THEN
+        SELECT
+            EXISTS (
+                SELECT 1
+                FROM pg_catalog.pg_auth_members m
+                WHERE m.roleid = app_oid
+                  AND m.member = postgres_oid
+                  AND supabase_admin_oid IS NOT NULL
+                  AND m.grantor = supabase_admin_oid
+                  AND m.admin_option IS TRUE
+                  AND m.inherit_option IS FALSE
+                  AND m.set_option IS FALSE
+            )
+            AND NOT EXISTS (
+                SELECT 1
+                FROM pg_catalog.pg_auth_members m
+                WHERE m.roleid = app_oid
+                  AND m.member = postgres_oid
+                  AND (
+                      supabase_admin_oid IS NULL
+                      OR m.grantor IS DISTINCT FROM supabase_admin_oid
+                      OR m.admin_option IS DISTINCT FROM TRUE
+                      OR m.inherit_option IS DISTINCT FROM FALSE
+                      OR m.set_option IS DISTINCT FROM FALSE
+                  )
+            )
+        INTO has_verified_postgres_admin_membership;
+    END IF;
+
+    SELECT
+        EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member = app_oid),
+        EXISTS (
+            SELECT 1 FROM pg_catalog.pg_auth_members m
+            WHERE m.roleid = app_oid
+              AND NOT (has_verified_postgres_admin_membership AND m.member = postgres_oid)
+        ),
+        EXISTS (
+            SELECT 1 FROM pg_catalog.pg_roles other_role
+            WHERE other_role.oid <> app_oid
+              AND pg_catalog.pg_has_role(app_oid, other_role.oid, 'MEMBER')
+        ),
+        EXISTS (
+            SELECT 1 FROM pg_catalog.pg_roles other_role
+            WHERE other_role.oid <> app_oid
+              AND other_role.rolsuper IS NOT TRUE
+              AND NOT (has_verified_postgres_admin_membership AND other_role.oid = postgres_oid)
+              AND pg_catalog.pg_has_role(other_role.oid, app_oid, 'MEMBER')
+        ),
+        EXISTS (
+            SELECT 1 FROM pg_catalog.pg_roles other_role
+            WHERE other_role.oid <> app_oid
+              AND pg_catalog.pg_has_role(app_oid, other_role.oid, 'USAGE')
+        ),
+        EXISTS (
+            SELECT 1 FROM pg_catalog.pg_roles other_role
+            WHERE other_role.oid <> app_oid
+              AND other_role.rolsuper IS NOT TRUE
+              AND pg_catalog.pg_has_role(other_role.oid, app_oid, 'USAGE')
+        )
+    INTO app_direct_outbound, app_direct_inbound,
+         app_member_outbound, app_member_inbound,
+         app_usage_outbound, app_usage_inbound;
+
+    IF current_setting('server_version_num')::INTEGER >= 160000 THEN
+        SELECT
+            EXISTS (
+                SELECT 1 FROM pg_catalog.pg_roles other_role
+                WHERE other_role.oid <> app_oid
+                  AND pg_catalog.pg_has_role(app_oid, other_role.oid, 'SET')
+            ),
+            EXISTS (
+                SELECT 1 FROM pg_catalog.pg_roles other_role
+                WHERE other_role.oid <> app_oid
+                  AND other_role.rolsuper IS NOT TRUE
+                  AND pg_catalog.pg_has_role(other_role.oid, app_oid, 'SET')
+            )
+        INTO app_set_outbound, app_set_inbound;
+    END IF;
+
+    IF app_direct_outbound OR app_direct_inbound
+       OR app_member_outbound OR app_member_inbound
+       OR app_usage_outbound OR app_usage_inbound
+       OR app_set_outbound OR app_set_inbound THEN
+        RAISE EXCEPTION 'Preflight BLOCKER: fairshare_app has direct or indirect role membership (outbound %, inbound %; MEMBER outbound %, inbound %; USAGE outbound %, inbound %; SET outbound %, inbound %; fairshare_app INHERIT=%). Administrator must review pg_auth_members, INHERIT/SET semantics, and membership options; migration will not revoke membership.',
+            app_direct_outbound, app_direct_inbound,
+            app_member_outbound, app_member_inbound,
+            app_usage_outbound, app_usage_inbound,
+            app_set_outbound, app_set_inbound, app_inherit;
     END IF;
 
     IF pg_catalog.pg_has_role('service_role', 'anon', 'MEMBER')
        OR pg_catalog.pg_has_role('service_role', 'authenticated', 'MEMBER')
        OR pg_catalog.pg_has_role('service_role', 'fairshare_app', 'MEMBER') THEN
         RAISE EXCEPTION 'Preflight failed: service_role inherits from a role whose ACL is being narrowed; review membership before migration 006';
+    END IF;
+
+    anon_service_member := pg_catalog.pg_has_role('anon', 'service_role', 'MEMBER');
+    authenticated_service_member := pg_catalog.pg_has_role('authenticated', 'service_role', 'MEMBER');
+    IF current_setting('server_version_num')::INTEGER >= 160000 THEN
+        SELECT pg_catalog.pg_has_role('anon', 'service_role', 'USAGE'),
+               pg_catalog.pg_has_role('authenticated', 'service_role', 'USAGE'),
+               pg_catalog.pg_has_role('anon', 'service_role', 'SET'),
+               pg_catalog.pg_has_role('authenticated', 'service_role', 'SET')
+          INTO anon_service_usage, authenticated_service_usage,
+               anon_service_set, authenticated_service_set;
+    END IF;
+
+    IF anon_service_member OR authenticated_service_member
+       OR anon_service_usage OR authenticated_service_usage
+       OR anon_service_set OR authenticated_service_set THEN
+        RAISE EXCEPTION 'Preflight BLOCKER: browser role membership or role access reaches service_role (anon MEMBER %, USAGE %, SET %; authenticated MEMBER %, USAGE %, SET %). Administrator must review direct/indirect membership and role options; migration will not change memberships.',
+            anon_service_member, anon_service_usage, anon_service_set,
+            authenticated_service_member, authenticated_service_usage, authenticated_service_set;
     END IF;
 
     SELECT rolsuper INTO current_is_superuser
@@ -141,6 +280,13 @@ BEGIN
         RAISE EXCEPTION 'Preflight failed: public.fn_task_progress(uuid) is not owned by postgres';
     END IF;
 
+    -- Prove the default-ACL catalog is readable before relying on any absence of ACL rows.
+    BEGIN
+        PERFORM 1 FROM pg_catalog.pg_default_acl LIMIT 1;
+    EXCEPTION WHEN OTHERS THEN
+        RAISE EXCEPTION 'Preflight BLOCKER: default ACL catalog inspection is NOT VERIFIED (SQLSTATE %); an authorized administrator must inspect creator defaults before migration 006.', SQLSTATE;
+    END;
+
     -- Schema-level default REVOKE cannot cancel global TABLE/SEQUENCE ACL grants.
     -- Stop rather than alter privileges for other schemas outside this migration scope.
     SELECT EXISTS (
@@ -169,6 +315,174 @@ BEGIN
     ) INTO global_browser_acl;
     IF global_browser_acl THEN
         RAISE EXCEPTION 'Preflight failed: postgres has global anon/authenticated/fairshare_app FUNCTION defaults; review scope before changing public-only defaults';
+    END IF;
+
+    -- Supabase-managed defaults owned by supabase_admin are internal and outside
+    -- this migration's authority. Gate only on actual objects it owns in public.
+    -- An empty inventory is safe; an unreadable catalog or any such object stops
+    -- before the first ACL mutation for explicit administrator/extension review.
+    BEGIN
+        IF supabase_admin_oid IS NULL THEN
+            RAISE EXCEPTION 'supabase_admin role is unavailable';
+        ELSE
+            SELECT COALESCE(string_agg(format('%s %s (extension: %s)', owned.object_kind,
+                                     owned.object_name,
+                                     COALESCE(owned.extension_name, 'none')), '; ' ORDER BY owned.object_name), '')
+              INTO supabase_admin_public_objects
+            FROM (
+                SELECT CASE c.relkind
+                           WHEN 'r' THEN 'TABLE' WHEN 'p' THEN 'PARTITIONED TABLE'
+                           WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW'
+                           WHEN 'S' THEN 'SEQUENCE' WHEN 'f' THEN 'FOREIGN TABLE'
+                       END AS object_kind,
+                       format('%I.%I', n.nspname, c.relname) AS object_name,
+                       ext.extname AS extension_name
+                FROM pg_catalog.pg_class c
+                JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                LEFT JOIN LATERAL (
+                    SELECT e.extname
+                    FROM pg_catalog.pg_depend d
+                    JOIN pg_catalog.pg_extension e ON e.oid = d.refobjid
+                    WHERE d.classid = 'pg_catalog.pg_class'::regclass
+                      AND d.objid = c.oid AND d.deptype = 'e'
+                    LIMIT 1
+                ) ext ON TRUE
+                WHERE n.nspname = 'public'
+                  AND c.relowner = supabase_admin_oid
+                  AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
+                UNION ALL
+                SELECT CASE p.prokind WHEN 'p' THEN 'PROCEDURE' WHEN 'a' THEN 'AGGREGATE' WHEN 'w' THEN 'WINDOW FUNCTION' ELSE 'FUNCTION' END,
+                       format('%I.%I(%s)', n.nspname, p.proname, pg_catalog.pg_get_function_identity_arguments(p.oid)),
+                       ext.extname
+                FROM pg_catalog.pg_proc p
+                JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+                LEFT JOIN LATERAL (
+                    SELECT e.extname
+                    FROM pg_catalog.pg_depend d
+                    JOIN pg_catalog.pg_extension e ON e.oid = d.refobjid
+                    WHERE d.classid = 'pg_catalog.pg_proc'::regclass
+                      AND d.objid = p.oid AND d.deptype = 'e'
+                    LIMIT 1
+                ) ext ON TRUE
+                WHERE n.nspname = 'public' AND p.proowner = supabase_admin_oid
+            ) owned;
+        END IF;
+
+        IF storage_schema_oid IS NOT NULL THEN
+            BEGIN
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM pg_catalog.pg_default_acl d
+                    WHERE d.defaclrole = postgres_oid
+                      AND d.defaclnamespace = storage_schema_oid
+                ) INTO storage_baseline_present;
+
+                IF storage_baseline_present THEN
+                    SELECT
+                        CASE d.defaclobjtype
+                            WHEN 'r' THEN 'TABLES/VIEWS'
+                            WHEN 'S' THEN 'SEQUENCES'
+                            WHEN 'f' THEN 'FUNCTIONS/ROUTINES'
+                            ELSE d.defaclobjtype::TEXT
+                        END,
+                        CASE
+                            WHEN a.grantee IS NULL THEN '<empty>'
+                            WHEN a.grantee = 0 THEN 'PUBLIC'
+                            ELSE COALESCE(grantee.rolname, a.grantee::TEXT)
+                        END,
+                        COALESCE(a.privilege_type, '<none>'),
+                        COALESCE(a.is_grantable, FALSE)
+                    INTO storage_mismatch_object_type, storage_mismatch_grantee,
+                         storage_mismatch_privilege, storage_mismatch_grantable
+                    FROM pg_catalog.pg_default_acl d
+                    LEFT JOIN LATERAL pg_catalog.aclexplode(d.defaclacl) a ON TRUE
+                    LEFT JOIN pg_catalog.pg_roles grantee ON grantee.oid = a.grantee
+                    WHERE d.defaclrole = postgres_oid
+                      AND d.defaclnamespace = storage_schema_oid
+                      AND (
+                          d.defaclobjtype NOT IN ('r', 'S', 'f')
+                          OR a.grantee IS NULL
+                          OR a.grantee NOT IN (postgres_oid, anon_oid, authenticated_oid, service_oid)
+                          OR a.is_grantable IS DISTINCT FROM FALSE
+                          OR (
+                              d.defaclobjtype = 'r'
+                              AND NOT (
+                                  a.privilege_type IN ('SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER')
+                                  OR (current_setting('server_version_num')::INTEGER >= 170000 AND a.privilege_type = 'MAINTAIN')
+                              )
+                          )
+                          OR (
+                              d.defaclobjtype = 'S'
+                              AND a.privilege_type NOT IN ('SELECT', 'UPDATE', 'USAGE')
+                          )
+                          OR (
+                              d.defaclobjtype = 'f'
+                              AND a.privilege_type <> 'EXECUTE'
+                          )
+                      )
+                    ORDER BY d.defaclobjtype, a.grantee, a.privilege_type
+                    LIMIT 1;
+
+                    storage_baseline_mismatch := FOUND;
+                END IF;
+            EXCEPTION WHEN OTHERS THEN
+                RAISE EXCEPTION 'Preflight NOT VERIFIED: SUPABASE_MANAGED_STORAGE_BASELINE inspection failed (SQLSTATE %). Migration 006 stopped before ACL mutation; administrator review is required.', SQLSTATE;
+            END;
+        END IF;
+
+        SELECT EXISTS (
+            SELECT 1
+            FROM pg_catalog.pg_default_acl d
+            CROSS JOIN LATERAL pg_catalog.aclexplode(d.defaclacl) a
+            WHERE d.defaclrole = postgres_oid
+              AND d.defaclnamespace <> 0
+              AND d.defaclnamespace <> public_schema_oid
+              AND (storage_schema_oid IS NULL OR d.defaclnamespace <> storage_schema_oid)
+              AND d.defaclobjtype IN ('r', 'S', 'f')
+              AND a.grantee IN (0, anon_oid, authenticated_oid)
+        ) INTO postgres_other_schema_default_risk;
+    EXCEPTION WHEN OTHERS THEN
+        IF SQLERRM LIKE 'Preflight NOT VERIFIED:%' THEN
+            RAISE;
+        END IF;
+        RAISE EXCEPTION 'Preflight NOT VERIFIED: could not inventory public objects owned by supabase_admin (SQLSTATE %). Migration 006 stopped before ACL mutation; administrator review is required.', SQLSTATE;
+    END;
+
+    IF supabase_admin_public_objects <> '' THEN
+        RAISE EXCEPTION 'Preflight BLOCKER: SUPABASE_ADMIN_PUBLIC_OBJECTS require extension/administrator review before ACL mutation: %', supabase_admin_public_objects;
+    ELSE
+        RAISE NOTICE 'SUPABASE_ADMIN_PUBLIC_OBJECTS: PASS';
+    END IF;
+
+    IF storage_baseline_present THEN
+        IF storage_baseline_mismatch THEN
+            RAISE EXCEPTION 'Preflight BLOCKER: SUPABASE_MANAGED_STORAGE_BASELINE mismatch for creator postgres in schema storage (object type %, grantee %, privilege %, grant_option %); administrator review/remediation is required before migration 006.',
+                storage_mismatch_object_type, storage_mismatch_grantee, storage_mismatch_privilege, storage_mismatch_grantable;
+        ELSE
+            RAISE NOTICE 'SUPABASE_MANAGED_STORAGE_BASELINE: PASS';
+        END IF;
+    END IF;
+
+    IF postgres_other_schema_default_risk THEN
+        SELECT CASE WHEN d.defaclnamespace = 0 THEN '<global>' ELSE n.nspname END,
+               CASE d.defaclobjtype WHEN 'r' THEN 'TABLES/VIEWS' WHEN 'S' THEN 'SEQUENCES' WHEN 'f' THEN 'FUNCTIONS/ROUTINES' ELSE d.defaclobjtype::TEXT END,
+               CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE grantee.rolname END,
+               a.privilege_type
+          INTO default_acl_scope, default_acl_object_type, default_acl_grantee, default_acl_privilege
+        FROM pg_catalog.pg_default_acl d
+        LEFT JOIN pg_catalog.pg_namespace n ON n.oid = d.defaclnamespace
+        CROSS JOIN LATERAL pg_catalog.aclexplode(d.defaclacl) a
+        LEFT JOIN pg_catalog.pg_roles grantee ON grantee.oid = a.grantee
+        WHERE d.defaclrole = postgres_oid
+          AND d.defaclnamespace <> 0
+          AND d.defaclnamespace <> public_schema_oid
+          AND (storage_schema_oid IS NULL OR d.defaclnamespace <> storage_schema_oid)
+          AND d.defaclobjtype IN ('r', 'S', 'f')
+          AND a.grantee IN (0, anon_oid, authenticated_oid)
+        ORDER BY d.defaclnamespace, d.defaclobjtype, a.grantee, a.privilege_type
+        LIMIT 1;
+        RAISE EXCEPTION 'Preflight BLOCKER: creator role postgres has an unhandled schema-specific default ACL: schema %, object type %, grantee/browser role %, privilege %. Migration 006 only changes schema public defaults; administrator review/remediation is required before proceeding.',
+            default_acl_scope, default_acl_object_type, default_acl_grantee, default_acl_privilege;
     END IF;
 
     -- Do not silently reuse a same-named policy with a different target or predicate.
@@ -231,7 +545,7 @@ DECLARE
         'v_class_overview', 'v_task_activity_summary', 'v_team_contribution_summary'
     ];
 BEGIN
-    IF current_setting('server_version_num')::INTEGER >= 180000 THEN
+    IF current_setting('server_version_num')::INTEGER >= 170000 THEN
         relation_privileges := array_append(relation_privileges, 'MAINTAIN');
     END IF;
 

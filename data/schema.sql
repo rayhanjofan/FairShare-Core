@@ -2,7 +2,9 @@
 -- The current team Supabase database already contains these tables: DO NOT rerun this file blindly.
 -- CREATE TABLE IF NOT EXISTS does not repair mismatched existing columns.
 -- No DROP/TRUNCATE statements are included.
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
+-- New relocatable extensions belong in extensions; this does not move an existing install.
+CREATE SCHEMA IF NOT EXISTS extensions;
+CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions;
 CREATE TABLE IF NOT EXISTS public.users (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     nim_nip VARCHAR(30) NOT NULL UNIQUE,

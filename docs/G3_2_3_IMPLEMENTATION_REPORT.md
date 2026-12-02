@@ -8,7 +8,7 @@ Keputusan akhir: **READY FOR MANUAL READ-ONLY PREFLIGHT — NOT READY TO DEPLOY.
 
 ## File dibuat
 
-- `database/preflight/006_security_preflight.sql` — 30 statement SELECT/CTE di dalam 9 bagian berjudul (29 dasar untuk PostgreSQL 15+, 1 MAINTAIN bersyarat PostgreSQL 18+).
+- `database/preflight/006_security_preflight.sql` — 37 statement SELECT/CTE di dalam 9 bagian berjudul (34 dasar untuk PostgreSQL 15+, 2 membership khusus PostgreSQL 16+, 1 MAINTAIN khusus PostgreSQL 17+).
 - `docs/G3_2_3_PREFLIGHT_GUIDE.md` — urutan menjalankan query secara manual, interpretasi output, status temuan, batasan, dan persetujuan administrator.
 - `docs/G3_2_3_PREFLIGHT_REPORT_TEMPLATE.md` — template status `PASS / WARNING / BLOCKER / NOT VERIFIED`.
 - `docs/G3_2_3_IMPLEMENTATION_REPORT.md` — laporan implementasi ini.
@@ -35,8 +35,8 @@ Migration 005 tidak diubah. Migration 006 diperbarui secara lokal: grant option 
 3. Role `fairshare_app`, role membership langsung dan reachable, atribut role Supabase, `CONNECT`, `public.USAGE`, serta membership `service_role` yang menjadi gate migration 006.
 4. Owner/kind seluruh target 006 dan effective privilege matrix tujuh privilege untuk tabel/view dan empat role; detail ACL kolom memeriksa attacl, grantor/grantee, SELECT/INSERT/UPDATE/REFERENCES, grant option, privilege efektif empat role, PUBLIC column grants, serta preservation candidate service_role.
 5. RLS flags serta definisi/permissive state seluruh policy target, validasi bentuk policy migration 006, daftar restrictive policy yang perlu review, dan supplemental inventory semua table-like relation public.
-6. Metadata keamanan, ACL, EXECUTE efektif dan definisi `fn_task_progress(uuid)` serta `fn_group_wei_summary(uuid)`, tanpa memanggil fungsi.
-7. Default ACL global/schema `public` untuk `postgres`, inventory lintas creator/schema, grantor/grantee/privilege/grantable, indikasi ACL `PUBLIC EXECUTE`, dan ACL seluruh sequence existing pada schema non-system beserta effective USAGE/SELECT/UPDATE empat role.
+6. Metadata keamanan, ACL dan EXECUTE efektif untuk routine target; broad inventory body-free mencakup function/procedure semua owner di seluruh schema non-system, lalu detail definisi hanya tersedia untuk satu signature yang dipilih manual.
+7. Default ACL global/schema untuk `postgres`, inventory lintas creator/schema, grantor/grantee/privilege/grantable, indikasi ACL `PUBLIC EXECUTE`, ACL seluruh sequence existing pada schema non-system beserta effective USAGE/SELECT/UPDATE empat role, serta inventory objek aktual milik `supabase_admin` di `public` dengan asosiasi extension.
 8. Keberadaan, kind, owner, opsi, definisi dan SELECT efektif tiga analytics view.
 9. Schema non-system, function milik `postgres` beserta EXECUTE efektif, extension terpasang, dan pemeriksaan keberadaan scheduler opsional tanpa referensi langsung ke tabel extension yang belum tentu ada.
 
@@ -44,13 +44,17 @@ Migration source tidak menetapkan migration-history table. Inventory relation me
 
 ## Validasi READ-ONLY
 
-- Pemeriksaan statis memisahkan komentar dan literal SQL, lalu memeriksa 30 statement: semuanya dimulai dengan `SELECT` atau `WITH`; tidak ditemukan statement DDL, DML, transaction-control, `CALL`, atau `DO`.
+- Pemeriksaan statis memisahkan komentar dan literal SQL, lalu memeriksa 37 statement: semuanya dimulai dengan `SELECT` atau `WITH`; tidak ditemukan statement DDL, DML, transaction-control, `CALL`, atau `DO`.
 - Pencarian statement mutation/control langsung tidak menemukan statement tersebut. Kata privilege seperti `INSERT` dan `UPDATE` muncul hanya sebagai nilai yang diperiksa di query matrix, bukan sebagai operasi database.
-- Statement MAINTAIN terpisah hanya untuk PostgreSQL 18+; query dasar tidak menyebut privilege tersebut sehingga tetap kompatibel dengan PostgreSQL 15–17.
+- Statement MAINTAIN terpisah hanya untuk PostgreSQL 17+; query dasar tidak menyebut privilege tersebut sehingga tetap kompatibel dengan PostgreSQL 15–17.
+- Membership `fairshare_app` diperiksa langsung/tidak langsung pada kedua arah; opsi membership `INHERIT`/`SET` hanya ditanyakan pada PostgreSQL 16+.
+- Migration dan preflight juga memblokir membership browser `anon`/`authenticated` ke `service_role`, termasuk pemeriksaan USAGE dan SET bersyarat PG16+; arah ini berbeda dari existing check `service_role` menjadi anggota browser/backend role.
+- Untuk audit browser-to-service_role, hasil tanpa membership/access path adalah PASS; membership/access path adalah BLOCKER; role/evidence yang tidak tersedia berstatus NOT VERIFIED.
+- Routine inventory mencakup semua owner pada schema non-system tanpa mengambil body. SECURITY DEFINER yang efektif executable role browser ditandai untuk review administrator; query detail body terpisah dan memerlukan signature pilihan.
 - Migration 006 mengubah default sequence ACL bagi sequence baru, bukan sequence yang telah ada. Karena migration tidak menetapkan target ACL sequence existing, review sequence yang menunjukkan PUBLIC/browser access atau kebutuhan service_role yang belum jelas harus BLOCKER sampai administrator menyetujui remediasi.
 - REVOKE table-level menghapus privilege kolom terkait menurut dokumentasi PostgreSQL. Preservation lokal di migration 006 sekarang materializes hanya PUBLIC column grants efektif untuk service_role, pada kolom/privilege identik; grant option dipertahankan hanya jika grant PUBLIC pada kolom itu grantable.
 - `git diff --check`: lulus. Git mencetak peringatan line-ending LF-to-CRLF pada file workspace lain yang sudah berubah; tidak ada error whitespace dari `git diff --check`.
-- PHP 8.2 lint lulus untuk verifier, helper, tes baru, dan tiga test PHP yang diminta. `RuntimeSecurityVerificationTest.php`: 23 lulus; `GitHubAccountLinkingTest.php`: 51 lulus; `WeiContributionEngineTest.php`: 60 lulus; `test_smart_assignment_helpers.php`: 11 lulus. Semua tes berjalan lokal dengan fixtures tanpa database.
+- PHP 8.2.12 lint lulus untuk verifier, helper, tes, dan tiga test PHP yang diminta. Pada validasi G3.2.3.4, `RuntimeSecurityVerificationTest.php`: 47 lulus; `GitHubAccountLinkingTest.php`: 51 lulus; `WeiContributionEngineTest.php`: 60 lulus; `test_smart_assignment_helpers.php`: 11 lulus. Semua tes berjalan lokal dengan fixtures tanpa database.
 - Migration 005 tetap tidak disentuh. Migration 006 diubah secara lokal untuk preservation privilege/grant option dan validasi policy; tidak dieksekusi. Tidak ada staging/commit.
 
 Pemeriksaan sintaks SQL oleh server tidak dilakukan agar tidak menjalankan query. Ini adalah validasi statis teks, bukan jaminan runtime terhadap versi katalog tertentu.
@@ -61,7 +65,11 @@ Preflight membandingkan empat tabel GitHub dan prerequisite task dari migration 
 
 Statement `ALTER DEFAULT PRIVILEGES FOR ROLE postgres REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC` mengubah default untuk function baru yang dibuat oleh `postgres` di semua schema database. Tidak adanya row `pg_default_acl` untuk default global tidak menghilangkan built-in default `PUBLIC EXECUTE`. Administrator perlu menginventarisasi consumer lintas-schema dan menyetujui dampak itu sebelum deployment dipertimbangkan.
 
-Query yang mengeluarkan `pg_get_functiondef()` hanya mengambil definisi dua fungsi yang diminta; query tidak mengeksekusinya. Karena function body dapat saja memiliki literal sensitif, panduan membatasi pemeriksaan ke sesi DBA dan melarang penyalinan body mentah ke laporan umum.
+Default ACL `supabase_admin` adalah konfigurasi internal Supabase yang tidak diubah migration 006 dan tidak menjadi blocker otomatis. Berdasarkan fakta aktual yang diberikan, extension di `public` dan objek `public` milik `supabase_admin` sama-sama tidak ditemukan. Gate migration menginventarisasi tabel, view/materialized view, sequence, foreign table, dan function aktual yang dimiliki role tersebut: inventaris kosong mencetak `SUPABASE_ADMIN_PUBLIC_OBJECTS: PASS`; temuan objek berhenti sebelum mutasi ACL dengan nama/jenis/extension; katalog yang tak terbaca berhenti sebagai NOT VERIFIED. Preflight dan runtime verifier menerapkan klasifikasi yang sama. Default ACL `postgres` tetap diperiksa terhadap matriks keamanan FairShare. Source tidak mencoba `ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin` atau mengubah membership/role internal.
+
+Untuk creator role `postgres` pada schema `storage` (G3.2.3.9), live preflight PostgreSQL 17.11 menunjukkan pola default ACL bawaan Supabase Storage (`postgres`, `anon`, `authenticated`, `service_role` pada TABLES/VIEWS termasuk `MAINTAIN` di PG17+, SEQUENCES, dan FUNCTIONS/ROUTINES tanpa `PUBLIC` dan tanpa `GRANT OPTION`). Migration 006 tidak mencabut atau mengubah default ACL schema `storage` dan menerapkan pengecualian ketat (`SUPABASE_MANAGED_STORAGE_BASELINE: PASS` bila cocok, `BLOCKER` bila menyimpang, `NOT VERIFIED` bila katalog tidak dapat dibaca). Preflight menandai baris `postgres`/`storage` yang cocok sebagai `SUPABASE-MANAGED BASELINE — PRESERVED.`, tetap membedakan ACL objek existing vs default ACL objek masa depan, mempertahankan `MIGRATION WILL REVOKE` untuk `public`, dan tetap memblokir schema non-public lain. Baseline `storage` ini harus diperiksa ulang setelah setiap perubahan konfigurasi atau upgrade Supabase.
+
+Inventory fungsi rutin tidak mengambil body dan mencakup semua owner pada schema non-system. Query detail `pg_get_functiondef()` terpisah hanya membaca signature pilihan; query tidak mengeksekusinya. Karena body dapat memiliki literal sensitif, panduan melarang penyalinan body mentah ke laporan umum.
 
 ## Belum dapat diverifikasi tanpa Supabase
 
@@ -80,3 +88,5 @@ Query yang mengeluarkan `pg_get_functiondef()` hanya mengambil definisi dua fung
 - Migration 005 tidak diubah. Migration 006 hanya diubah sebagai source lokal; tidak dijalankan.
 - Tidak ada perubahan pada database, data, role, ACL, RLS, policy, view, function, formula WEI, atau integrasi Google/GitHub. Perubahan terhadap preservation block migration hanya berupa file lokal dan tidak dijalankan.
 - Query preflight hanya disiapkan sebagai file untuk dijalankan manual oleh administrator.
+
+Seluruh CREATE EXTENSION lokal untuk pgcrypto sekarang menyebut WITH SCHEMA extensions, dengan schema disiapkan oleh script terkait. Ini hanya menentukan lokasi instalasi baru; IF NOT EXISTS tidak memindahkan extension existing. Extension yang tidak relocatable tidak boleh dipindahkan/dihapus otomatis. Audit ulang dibutuhkan setiap extension diaktifkan, dipindahkan, atau di-upgrade.

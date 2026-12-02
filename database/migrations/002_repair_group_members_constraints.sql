@@ -11,7 +11,9 @@
 -- ============================================================
 
 -- Pastikan ekstensi pgcrypto aktif (untuk gen_random_uuid)
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
+-- Existing extensions are not moved by IF NOT EXISTS; review their current schema separately.
+CREATE SCHEMA IF NOT EXISTS extensions;
+CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions;
 
 -- ============================================================
 -- A. Perbaiki kolom role_in_group agar NOT NULL

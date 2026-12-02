@@ -20,7 +20,7 @@ This is a manual deployment guide. No password is stored in this document, SQL m
 ## 3. Apply migration, then update the runtime configuration
 
 1. Apply migration 005 once after checking it has not been applied. Migration 006 requires all four GitHub tables from 005.
-2. Before approving migration 006, review the cross-schema impact of its global `PUBLIC EXECUTE` default revoke below. Then run migration 006 manually as the authorized owner/admin after reviewing its preflight and any global default-ACL blocker. Do not connect PHP as `fairshare_app` until the migration commits successfully.
+2. Before approving migration 006, review the cross-schema impact of its global `PUBLIC EXECUTE` default revoke below and resolve every `postgres` default-ACL blocker. The migration does not alter Supabase-managed defaults owned by `supabase_admin`; it inventories actual objects owned by that role in `public` and stops if any are present or the inventory cannot be verified. Do not connect PHP as `fairshare_app` until the migration commits successfully.
 3. In the private runtime config, set:
 
    ```ini
@@ -111,6 +111,14 @@ ALTER DEFAULT PRIVILEGES FOR ROLE postgres
 
 This changes the default for **future functions created by `postgres` in every schema of the current database**, not only `public`. Existing function ACLs are not revoked by this statement. Functions created by another role, including `supabase_admin`, are outside its scope. Future functions in any schema will no longer be executable by all roles through the default `PUBLIC` grant unless their creator assigns explicit grants. The migration preserves `service_role`'s effective defaults, but it cannot infer other consumers' requirements.
 
+### Supabase-managed `supabase_admin` defaults and public objects
+
+The supplied Supabase evidence says `supabase_admin` defaults are internal, cannot be changed by `postgres`, and apply only to objects created by `supabase_admin`. The PostgreSQL 17.11 session is non-superuser `postgres`, has no membership/USAGE/SET path to `supabase_admin`, and is not treated as authorized to change those defaults. Migration 006 deliberately does not attempt `ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin`.
+
+The audit supplied for this change reports no extensions in `public` and no `public` objects owned by `supabase_admin`. Migration and preflight now gate on actual ownership: an empty inventory is `SUPABASE_ADMIN_PUBLIC_OBJECTS: PASS`; any owned table, view, materialized view, sequence, foreign table, or routine is a BLOCKER requiring extension/admin review, with extension association shown when catalog metadata provides it. Catalog/role evidence unavailable is NOT VERIFIED and stops the migration. Do not grant role membership or SUPERUSER as a workaround. Keep new relocatable extensions in schema `extensions`, after confirming that schema is controlled by a trusted owner; never automatically move or remove an existing/non-relocatable extension. Repeat the ownership review whenever an extension is enabled, moved, or upgraded.
+
+`MAINTAIN` has been available since PostgreSQL 17. The migration/runtime gate and supplemental preflight use `server_version_num >= 170000`; PostgreSQL 15–16 must skip that supplemental privilege query.
+
 Before an administrator approves this global change, inventory all schemas and consumers that use functions created as `postgres`, including Supabase-managed schemas, extension schemas, application schemas, RPC/Data API callers, jobs, and external clients. Review global and schema-specific default ACLs, the function-creation role used by each deployment process, and the required EXECUTE grants. Do not assume `public` is the only affected schema. Record the inventory and explicit administrator approval with the deployment review.
 
 These read-only catalog queries can support that review. They inspect metadata only; they do not call stored functions.
@@ -150,3 +158,7 @@ ORDER BY n.nspname, signature;
 The second query inventories existing postgres-owned functions; it cannot predict future creations or identify every caller. Combine it with deployment/migration ownership records, PostgREST/Data API configuration, job definitions, extension documentation, and consumer-owner confirmation. The global revoke changes defaults for future functions, not the ACLs of the listed existing functions.
 
 If cross-schema effects are not approved, do not apply migration 006 as currently drafted. A narrower operational alternative is to defer the global statement and make each FairShare function migration explicitly revoke `PUBLIC`/browser EXECUTE and grant only its intended roles after creation; this does not neutralize PostgreSQL's default for other `postgres`-created functions. Another option is a separately reviewed dedicated creator role with its own default ACLs. Either alternative requires a reviewed migration change and does not authorize editing the SQL during this local-only phase.
+
+### Supabase Storage Default ACL Baseline Exception (Schema `storage`)
+
+Live preflight on PostgreSQL 17.11 confirmed that creator role `postgres` holds Supabase-managed default ACLs in schema `storage` matching the upstream Supabase Storage init script (`postgres`, `anon`, `authenticated`, `service_role` for TABLES/VIEWS including `MAINTAIN` on PostgreSQL 17+, SEQUENCES, and FUNCTIONS/ROUTINES, with no `PUBLIC` grant and no `GRANT OPTION`). Migration 006 preserves these `storage` defaults unchanged under a strict baseline gate (`SUPABASE_MANAGED_STORAGE_BASELINE: PASS` when exact, `BLOCKER` on any extra grantee, `PUBLIC` grant, `GRANT OPTION`, or disallowed privilege, and `NOT VERIFIED` if catalog reads fail). Other non-public schemas are never exempted automatically, and this `storage` baseline must be re-verified after any Supabase configuration change or platform upgrade.
