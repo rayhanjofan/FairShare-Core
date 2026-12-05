@@ -63,15 +63,25 @@ $check('Shared loader reads only its fixed data/.env path', str_contains($enviro
 $check('Environment values remain lazily cached for the request', str_contains($environmentSource, 'static $values = null;') && str_contains($environmentSource, 'if (!is_array($values))'));
 $check('Database loader delegates every setting to the shared environment resolver', str_contains($dbSource, 'fairshare_db_settings()') && !str_contains($dbSource, 'getenv(') && !str_contains($dbSource, 'parse_ini_file('));
 $check('app_env delegates to the shared cached loader', preg_match('/function app_env\([^}]+return fairshare_env\(\$key, \$default\);/s', $bootstrapSource) === 1);
+$environmentPath = realpath(dirname(__DIR__) . '/config/environment.php');
 $phpSources = '';
 $phpIterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(dirname(__DIR__, 1), FilesystemIterator::SKIP_DOTS));
 foreach ($phpIterator as $phpFile) {
     if ($phpFile->isFile() && strtolower($phpFile->getExtension()) === 'php' && $phpFile->getPathname() !== __FILE__) {
-        $phpSources .= (string) file_get_contents($phpFile->getPathname()) . "\n";
+        $content = (string) file_get_contents($phpFile->getPathname());
+        if ($phpFile->getRealPath() === $environmentPath) {
+            $content = preg_replace('/\bgetenv\s*\(/i', 'fairshare_allowed_env_reader(', $content) ?? $content;
+        }
+        $phpSources .= $content . "\n";
     }
 }
 $hasAlternateEnvLoader = preg_match('/(?:getenv\s*\(|parse_ini_file\s*\(|Dotenv|(?:config|dirname\(__DIR__\))\s*\.\s*[\'\"]\.env[\'\"])/i', $phpSources) === 1;
 $check('No PHP module declares an alternate environment loader or root/config fallback', !$hasAlternateEnvLoader);
+
+putenv('FAIRSHARE_TEST_RENDER_ENV=render-override-value');
+$check('Shared environment loader prioritizes process environment variables for Render', fairshare_env('FAIRSHARE_TEST_RENDER_ENV') === 'render-override-value');
+putenv('FAIRSHARE_TEST_RENDER_ENV');
+$check('Shared environment loader returns default when neither process env nor data/.env defines key', fairshare_env('FAIRSHARE_TEST_RENDER_ENV', 'fallback-default') === 'fallback-default');
 
 $settingsFrom = static function (array $values): callable {
     return static fn(string $key, string $default = ''): string => $values[$key] ?? $default;

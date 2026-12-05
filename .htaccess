@@ -1,4 +1,10 @@
 Options -Indexes
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteRule ^health/?$ health.php [L]
+</IfModule>
+
 <FilesMatch "^(users|groups|tasks|telemetry|activity|preferences-.*)\.json$">
   Require all denied
 </FilesMatch>

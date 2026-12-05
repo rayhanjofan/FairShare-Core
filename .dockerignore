@@ -1,0 +1,14 @@
+.env
+**/.env
+.env.*
+!.env.example
+!data/.env.example
+*.pem
+*.key
+*.p12
+.git
+.gitignore
+.local-backup
+storage/logs/*.json
+data/*.json
+.rnd

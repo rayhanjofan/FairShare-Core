@@ -2,7 +2,8 @@
 declare(strict_types=1);
 
 /**
- * FairShare's single environment source. Runtime values are read only from data/.env.
+ * FairShare's single environment source.
+ * Process/platform environment variables (e.g. Render) take priority, with data/.env as local fallback.
  * Parsing is separated so local tests can exercise it with fixture contents.
  */
 function fairshare_env_path(): string
@@ -28,9 +29,20 @@ function fairshare_parse_env_contents(string $contents): array
     return $values;
 }
 
-/** Read a configuration key from data/.env only; there is no alternate-path fallback. */
+/** Read a configuration key from process environment first, falling back to data/.env. */
 function fairshare_env(string $key, string $default = ''): string
 {
+    $envValue = getenv($key);
+    if (is_string($envValue) && $envValue !== '') {
+        return $envValue;
+    }
+    if (isset($_ENV[$key]) && is_string($_ENV[$key]) && $_ENV[$key] !== '') {
+        return $_ENV[$key];
+    }
+    if (isset($_SERVER[$key]) && is_string($_SERVER[$key]) && $_SERVER[$key] !== '') {
+        return $_SERVER[$key];
+    }
+
     static $values = null;
     if (!is_array($values)) {
         $path = fairshare_env_path();
