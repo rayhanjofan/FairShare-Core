@@ -99,6 +99,19 @@ if ($integration) {
 $githubStatus = fs_github_account_status($githubAccountSchemaAvailable, $githubAccount, $githubUsername);
 $githubStatusPillClass = $githubStatus['class'];
 $githubStatusLabel = $githubStatus['label'];
+$githubAppConfigured = fs_github_app_configured();
+$githubWebhookConfigured = fs_github_webhook_configured();
+$githubActiveInstallations = 0;
+if ($githubAccountSchemaAvailable) {
+    try {
+        $instCountStmt = $pdo->query("SELECT COUNT(*) FROM public.github_app_installations WHERE status = 'active'");
+        if ($instCountStmt) {
+            $githubActiveInstallations = (int) $instCountStmt->fetchColumn();
+        }
+    } catch (Throwable $e) {
+        $githubActiveInstallations = 0;
+    }
+}
 
 layout_start('Koneksi', 'integrations');
 page_heading('AKUN / KONEKSI', 'Koneksi Akun', 'Hubungkan akun eksternal agar FairShare dapat mengaitkan aktivitas dengan identitas anggota yang benar.', '<a class="btn secondary" href="dashboard.php">Kembali ke Dashboard</a>');
@@ -212,15 +225,19 @@ if ($githubError) {
       </article>
 
       <article class="stat-card">
-        <div class="stat-label">INTEGRASI REPOSITORY</div>
-        <div class="stat-number" style="font-size:1rem">Per Tugas WBS</div>
-        <div class="stat-foot">URL repo dikaitkan di tugas kelompok</div>
+        <div class="stat-label">INSTALASI GITHUB APP</div>
+        <div class="stat-number" style="font-size:1rem;color:<?= $githubActiveInstallations > 0 ? 'var(--color-success,#16a34a)' : 'var(--color-warning,#d97706)' ?>">
+          <?= $githubActiveInstallations > 0 ? $githubActiveInstallations . ' Aktif' : 'Belum Terpasang' ?>
+        </div>
+        <div class="stat-foot"><?= $githubAppConfigured ? 'App ID &amp; Private Key siap' : 'Konfigurasi App belum lengkap' ?></div>
       </article>
 
       <article class="stat-card">
-        <div class="stat-label">WEBHOOK / API GLOBAL</div>
-        <div class="stat-number" style="font-size:1rem;color:var(--color-warning,#d97706)">Belum Aktif</div>
-        <div class="stat-foot">Sinkronisasi webhook otomatis pending</div>
+        <div class="stat-label">WEBHOOK / SINKRONISASI</div>
+        <div class="stat-number" style="font-size:1rem;color:<?= ($githubWebhookConfigured && $githubAppConfigured) ? 'var(--color-success,#16a34a)' : 'var(--color-warning,#d97706)' ?>">
+          <?= ($githubWebhookConfigured && $githubAppConfigured) ? 'Siap' : 'Belum Lengkap' ?>
+        </div>
+        <div class="stat-foot"><?= $githubWebhookConfigured ? 'Webhook secret terkonfigurasi' : 'GITHUB_WEBHOOK_SECRET belum diisi' ?></div>
       </article>
     </div>
 

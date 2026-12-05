@@ -257,5 +257,292 @@ fs_github_process_callback(
 );
 $check('Token is not passed to account repository or stored in session', count($persistArgs) === 2 && !in_array('ephemeral-token', $persistArgs, true) && !isset($noTokenSession['github_access_token']));
 
+// Regression tests for multi-user GitHub OAuth account linking against fs_github_link_identity() & fs_github_disconnect()
+final class FsGitHubMockStatement extends PDOStatement
+{
+    private Closure $executor;
+    private array $rows = [];
+    private int $cursor = 0;
+    private int $affected = 0;
+
+    public function __construct(Closure $executor)
+    {
+        $this->executor = $executor;
+    }
+
+    public function execute(?array $params = null): bool
+    {
+        $result = ($this->executor)($params ?? []);
+        $this->rows = $result['rows'] ?? [];
+        $this->affected = (int) ($result['rowCount'] ?? count($this->rows));
+        $this->cursor = 0;
+        return true;
+    }
+
+    public function fetch(int $mode = PDO::FETCH_DEFAULT, int $cursorOrientation = PDO::FETCH_ORI_NEXT, int $cursorOffset = 0): mixed
+    {
+        if ($this->cursor >= count($this->rows)) {
+            return false;
+        }
+        return $this->rows[$this->cursor++];
+    }
+
+    public function fetchColumn(int $column = 0): mixed
+    {
+        $row = $this->fetch(PDO::FETCH_NUM);
+        if (!is_array($row)) {
+            return false;
+        }
+        $values = array_values($row);
+        return $values[$column] ?? false;
+    }
+
+    public function rowCount(): int
+    {
+        return $this->affected;
+    }
+}
+
+final class FsGitHubMockPdo extends PDO
+{
+    public array $users = [];
+    public array $accounts = [];
+    public bool $simulateConcurrentGitHubIdRace = false;
+    private bool $inTx = false;
+    private array $txSnapshot = [];
+    private array $savepoints = [];
+    private int $seq = 1;
+
+    public function __construct() {}
+
+    public function beginTransaction(): bool
+    {
+        $this->inTx = true;
+        $this->txSnapshot = ['users' => $this->users, 'accounts' => $this->accounts];
+        $this->savepoints = [];
+        return true;
+    }
+
+    public function commit(): bool
+    {
+        $this->inTx = false;
+        $this->txSnapshot = [];
+        $this->savepoints = [];
+        return true;
+    }
+
+    public function rollBack(): bool
+    {
+        if ($this->inTx) {
+            $this->users = $this->txSnapshot['users'];
+            $this->accounts = $this->txSnapshot['accounts'];
+        }
+        $this->inTx = false;
+        $this->txSnapshot = [];
+        $this->savepoints = [];
+        return true;
+    }
+
+    public function inTransaction(): bool
+    {
+        return $this->inTx;
+    }
+
+    public function exec(string $statement): int|false
+    {
+        if (preg_match('/^SAVEPOINT\s+(\w+)$/i', trim($statement), $m)) {
+            $this->savepoints[$m[1]] = ['users' => $this->users, 'accounts' => $this->accounts];
+            return 0;
+        }
+        if (preg_match('/^ROLLBACK\s+TO\s+SAVEPOINT\s+(\w+)$/i', trim($statement), $m)) {
+            if (isset($this->savepoints[$m[1]])) {
+                $this->users = $this->savepoints[$m[1]]['users'];
+                $this->accounts = $this->savepoints[$m[1]]['accounts'];
+            }
+            return 0;
+        }
+        if (preg_match('/^RELEASE\s+SAVEPOINT\s+(\w+)$/i', trim($statement), $m)) {
+            unset($this->savepoints[$m[1]]);
+            return 0;
+        }
+        return 0;
+    }
+
+    public function prepare(string $query, array $options = []): PDOStatement|false
+    {
+        $pdo = $this;
+        return new FsGitHubMockStatement(static function (array $params) use ($pdo, $query): array {
+            if (str_contains($query, 'FROM public.github_user_accounts') && str_contains($query, 'WHERE github_user_id =')) {
+                $gid = (string) $params['github_user_id'];
+                foreach ($pdo->accounts as $acc) {
+                    if ($acc['github_user_id'] === $gid && $acc['disconnected_at'] === null) {
+                        return ['rows' => [['user_id' => $acc['user_id']]]];
+                    }
+                }
+                return ['rows' => []];
+            }
+            if (str_contains($query, 'FROM public.github_user_accounts') && str_contains($query, 'WHERE user_id =')) {
+                $uid = strtolower((string) $params['user_id']);
+                foreach ($pdo->accounts as $acc) {
+                    if ($acc['user_id'] === $uid && $acc['disconnected_at'] === null) {
+                        return ['rows' => [['id' => $acc['id'], 'github_user_id' => $acc['github_user_id']]]];
+                    }
+                }
+                return ['rows' => []];
+            }
+            if (str_contains($query, 'UPDATE public.github_user_accounts') && str_contains($query, 'SET github_login =')) {
+                $id = (string) $params['id'];
+                foreach ($pdo->accounts as &$acc) {
+                    if ($acc['id'] === $id && $acc['disconnected_at'] === null) {
+                        $acc['github_login'] = (string) $params['github_login'];
+                        return ['rows' => [], 'rowCount' => 1];
+                    }
+                }
+                return ['rows' => [], 'rowCount' => 0];
+            }
+            if (str_contains($query, 'INSERT INTO public.github_user_accounts')) {
+                $uid = strtolower((string) $params['user_id']);
+                $gid = (string) $params['github_user_id'];
+                $login = (string) $params['github_login'];
+                if ($pdo->simulateConcurrentGitHubIdRace) {
+                    $pdo->simulateConcurrentGitHubIdRace = false;
+                    throw new PDOException('SQLSTATE[23505]: Unique violation: uq_github_user_accounts_active_github_id', 23505);
+                }
+                foreach ($pdo->accounts as $acc) {
+                    if ($acc['github_user_id'] === $gid && $acc['disconnected_at'] === null && $acc['user_id'] !== $uid) {
+                        throw new PDOException('SQLSTATE[23505]: Unique violation: uq_github_user_accounts_active_github_id', 23505);
+                    }
+                }
+                foreach ($pdo->accounts as &$acc) {
+                    if ($acc['user_id'] === $uid && $acc['disconnected_at'] === null) {
+                        if ($acc['github_user_id'] !== $gid) {
+                            return ['rows' => [], 'rowCount' => 0];
+                        }
+                        $acc['github_login'] = $login;
+                        return ['rows' => [], 'rowCount' => 1];
+                    }
+                }
+                $pdo->accounts[] = [
+                    'id' => sprintf('00000000-0000-4000-8000-%012d', $pdo->seq++),
+                    'user_id' => $uid,
+                    'github_user_id' => $gid,
+                    'github_login' => $login,
+                    'disconnected_at' => null,
+                ];
+                return ['rows' => [], 'rowCount' => 1];
+            }
+            if (str_contains($query, 'UPDATE public.github_user_accounts SET disconnected_at =')) {
+                $uid = strtolower((string) $params['user_id']);
+                $count = 0;
+                foreach ($pdo->accounts as &$acc) {
+                    if ($acc['user_id'] === $uid && $acc['disconnected_at'] === null) {
+                        $acc['disconnected_at'] = '2026-12-05T00:00:00Z';
+                        $count++;
+                    }
+                }
+                return ['rows' => [], 'rowCount' => $count];
+            }
+            if (str_contains($query, 'SELECT 1 FROM public.users WHERE id =')) {
+                $uid = strtolower((string) $params['user_id']);
+                return ['rows' => isset($pdo->users[$uid]) ? [[1]] : []];
+            }
+            if (str_contains($query, 'SELECT 1 FROM public.users WHERE github_username =')) {
+                $login = (string) $params['login'];
+                $uid = strtolower((string) $params['user_id']);
+                foreach ($pdo->users as $otherUid => $u) {
+                    if ($otherUid !== $uid && $u['github_username'] === $login) {
+                        return ['rows' => [[1]]];
+                    }
+                }
+                return ['rows' => []];
+            }
+            if (str_contains($query, 'UPDATE public.users SET github_username = NULL')) {
+                $uid = strtolower((string) $params['user_id']);
+                if (!isset($pdo->users[$uid])) {
+                    return ['rows' => [], 'rowCount' => 0];
+                }
+                $pdo->users[$uid]['github_username'] = null;
+                return ['rows' => [], 'rowCount' => 1];
+            }
+            if (str_contains($query, 'UPDATE public.users SET github_username = :login')) {
+                $uid = strtolower((string) $params['user_id']);
+                $login = (string) $params['login'];
+                if (!isset($pdo->users[$uid])) {
+                    return ['rows' => [], 'rowCount' => 0];
+                }
+                foreach ($pdo->users as $otherUid => $u) {
+                    if ($otherUid !== $uid && $u['github_username'] === $login) {
+                        throw new PDOException('SQLSTATE[23505]: Unique violation: users_github_username_key', 23505);
+                    }
+                }
+                $pdo->users[$uid]['github_username'] = $login;
+                return ['rows' => [], 'rowCount' => 1];
+            }
+            throw new RuntimeException('Unexpected query in FsGitHubMockPdo: ' . $query);
+        });
+    }
+}
+
+$studentA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+$studentB = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+$mockPdo = new FsGitHubMockPdo();
+$mockPdo->users = [
+    $studentA => ['github_username' => null],
+    $studentB => ['github_username' => null],
+];
+
+// 1. Two students link different GitHub accounts: both succeed.
+fs_github_link_identity($mockPdo, $studentA, ['github_user_id' => '1001', 'github_login' => 'mhs-alpha']);
+fs_github_link_identity($mockPdo, $studentB, ['github_user_id' => '1002', 'github_login' => 'mhs-beta']);
+$check('Two students linking different GitHub accounts both succeed', count($mockPdo->accounts) === 2 && $mockPdo->users[$studentA]['github_username'] === 'mhs-alpha' && $mockPdo->users[$studentB]['github_username'] === 'mhs-beta');
+
+// 2. One GitHub ID cannot be actively linked to two students (takeover rejected).
+$studentC = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+$mockPdo->users[$studentC] = ['github_username' => null];
+$takeoverRejected = $throws(static fn() => fs_github_link_identity($mockPdo, $studentC, ['github_user_id' => '1001', 'github_login' => 'mhs-alpha']));
+$check('Active GitHub ID takeover by another student is rejected', $takeoverRejected && count($mockPdo->accounts) === 2 && $mockPdo->users[$studentC]['github_username'] === null);
+
+// 3. Username changes while numeric ID stays the same: still recognized as same account and updated.
+fs_github_link_identity($mockPdo, $studentA, ['github_user_id' => '1001', 'github_login' => 'mhs-alpha-renamed']);
+$activeA = array_values(array_filter($mockPdo->accounts, static fn(array $r): bool => $r['user_id'] === $studentA && $r['disconnected_at'] === null));
+$check('Username change with same numeric GitHub ID updates github_login and profile', count($activeA) === 1 && $activeA[0]['github_login'] === 'mhs-alpha-renamed' && $mockPdo->users[$studentA]['github_username'] === 'mhs-alpha-renamed');
+
+// 4. Disconnected mapping can be safely re-linked (by another student) without deleting history.
+fs_github_disconnect($mockPdo, $studentA);
+fs_github_link_identity($mockPdo, $studentC, ['github_user_id' => '1001', 'github_login' => 'mhs-alpha-relinked']);
+$historyA = array_values(array_filter($mockPdo->accounts, static fn(array $r): bool => $r['user_id'] === $studentA));
+$activeC = array_values(array_filter($mockPdo->accounts, static fn(array $r): bool => $r['user_id'] === $studentC && $r['disconnected_at'] === null));
+$check('Disconnected GitHub ID can be re-linked safely while preserving disconnected history', count($historyA) === 1 && $historyA[0]['disconnected_at'] !== null && count($activeC) === 1 && $activeC[0]['github_user_id'] === '1001');
+
+// 5. Legacy users.github_username collision on another user does not block verified OAuth or alter other profile.
+$studentD = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+$studentE = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+$mockPdo->users[$studentD] = ['github_username' => 'shared-legacy-login'];
+$mockPdo->users[$studentE] = ['github_username' => null];
+fs_github_link_identity($mockPdo, $studentE, ['github_user_id' => '1003', 'github_login' => 'shared-legacy-login']);
+$activeE = array_values(array_filter($mockPdo->accounts, static fn(array $r): bool => $r['user_id'] === $studentE && $r['disconnected_at'] === null));
+$check('Legacy github_username collision does not block verified OAuth or modify other user profile', count($activeE) === 1 && $activeE[0]['github_user_id'] === '1003' && $mockPdo->users[$studentD]['github_username'] === 'shared-legacy-login');
+
+// 6. Concurrent linking of the same GitHub ID does not produce duplicate ownership.
+$studentF = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+$mockPdo->users[$studentF] = ['github_username' => null];
+$mockPdo->simulateConcurrentGitHubIdRace = true;
+$raceRejected = $throws(static fn() => fs_github_link_identity($mockPdo, $studentF, ['github_user_id' => '1004', 'github_login' => 'race-user']));
+$active1004 = array_values(array_filter($mockPdo->accounts, static fn(array $r): bool => $r['github_user_id'] === '1004' && $r['disconnected_at'] === null));
+$check('Concurrent linking conflict is rejected and rolls back without duplicate ownership', $raceRejected && count($active1004) === 0 && !$mockPdo->inTransaction());
+
+// 7. Migration 008 structure & safety verification (without modifying 005/006/007).
+$migration008Path = dirname(__DIR__) . '/database/migrations/008_fix_github_multiuser_linking.sql';
+$migration008 = is_file($migration008Path) ? (string) file_get_contents($migration008Path) : '';
+$check('Migration 008 defines preflight, transaction, partial unique indexes, verification, and no CASCADE drop',
+    $migration008 !== ''
+    && str_contains($migration008, 'BEGIN;')
+    && str_contains($migration008, '$preflight$')
+    && str_contains($migration008, '$verify$')
+    && str_contains($migration008, 'uq_github_user_accounts_active_user')
+    && str_contains($migration008, 'uq_github_user_accounts_active_github_id')
+    && str_contains($migration008, 'WHERE disconnected_at IS NULL')
+    && !preg_match('/DROP\s+CONSTRAINT[^;]*CASCADE/i', $migration008));
+
 echo "RESULT: PASS {$passed}, FAIL {$failed}\n";
 exit($failed === 0 ? 0 : 1);

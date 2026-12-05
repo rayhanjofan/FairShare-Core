@@ -132,14 +132,38 @@ function fs_github_process_callback(
     callable $configLoader,
     callable $codeExchanger,
     callable $identityFetcher,
-    callable $identityPersister
+    callable $identityPersister,
+    ?callable $stageReporter = null
 ): array {
+    $report = static function (string $stage) use ($stageReporter): void {
+        if ($stageReporter !== null) {
+            $stageReporter($stage);
+        }
+    };
+
+    $report('consume_callback_state');
     $callback = fs_github_consume_callback($query, $session, $userId, $now);
+
+    $report('load_github_config');
     $config = $configLoader();
+
+    $report('exchange_authorization_code');
     $token = $codeExchanger($callback['code'], $callback['verifier'], $config);
     try {
+        $report('fetch_github_identity');
         $identity = $identityFetcher($token);
+
+        $report('validate_github_identity');
+        if (!is_array($identity)
+            || trim((string) ($identity['github_login'] ?? '')) === ''
+            || ($identity['github_user_id'] ?? '') === '') {
+            throw new RuntimeException('Identitas GitHub tidak lengkap.');
+        }
+
+        $report('link_identity_database');
         $identityPersister($userId, $identity);
+
+        $report('callback_complete');
         return $identity;
     } finally {
         unset($token);
@@ -285,24 +309,89 @@ function fs_github_link_identity(PDO $pdo, string $userId, array $identity): voi
         $identity,
         static fn() => $pdo->beginTransaction(),
         static function (string $uid, string $githubId, string $login) use ($pdo): bool {
-            $stmt = $pdo->prepare(<<<'SQL'
-            INSERT INTO public.github_user_accounts (user_id, github_user_id, github_login, linked_at, disconnected_at)
-            VALUES (CAST(:user_id AS UUID), CAST(:github_user_id AS BIGINT), :github_login, CURRENT_TIMESTAMP, NULL)
-            ON CONFLICT (user_id) DO UPDATE
-            SET github_login = EXCLUDED.github_login,
-                linked_at = CURRENT_TIMESTAMP,
-                disconnected_at = NULL,
-                updated_at = CURRENT_TIMESTAMP
-            WHERE public.github_user_accounts.github_user_id = EXCLUDED.github_user_id
-        SQL);
-            $stmt->execute(['user_id' => $uid, 'github_user_id' => $githubId, 'github_login' => $login]);
-            return $stmt->rowCount() === 1;
+            $ownerStmt = $pdo->prepare(<<<'SQL'
+                SELECT user_id::text
+                FROM public.github_user_accounts
+                WHERE github_user_id = CAST(:github_user_id AS BIGINT)
+                  AND disconnected_at IS NULL
+                LIMIT 1
+                FOR UPDATE
+            SQL);
+            $ownerStmt->execute(['github_user_id' => $githubId]);
+            $activeOwner = $ownerStmt->fetchColumn();
+            if (is_string($activeOwner) && strcasecmp($activeOwner, $uid) !== 0) {
+                throw new RuntimeException('Akun GitHub tersebut sudah tertaut ke akun FairShare lain.');
+            }
+
+            $userStmt = $pdo->prepare(<<<'SQL'
+                SELECT id::text, github_user_id::text AS github_user_id
+                FROM public.github_user_accounts
+                WHERE user_id = CAST(:user_id AS UUID)
+                  AND disconnected_at IS NULL
+                LIMIT 1
+                FOR UPDATE
+            SQL);
+            $userStmt->execute(['user_id' => $uid]);
+            $activeUserRow = $userStmt->fetch(PDO::FETCH_ASSOC);
+
+            if (is_array($activeUserRow)) {
+                if ((string) ($activeUserRow['github_user_id'] ?? '') !== $githubId) {
+                    return false;
+                }
+                $updateStmt = $pdo->prepare(<<<'SQL'
+                    UPDATE public.github_user_accounts
+                    SET github_login = :github_login,
+                        linked_at = CURRENT_TIMESTAMP,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE id = CAST(:id AS UUID)
+                      AND disconnected_at IS NULL
+                SQL);
+                $updateStmt->execute(['github_login' => $login, 'id' => (string) $activeUserRow['id']]);
+                return $updateStmt->rowCount() === 1;
+            }
+
+            $insertStmt = $pdo->prepare(<<<'SQL'
+                INSERT INTO public.github_user_accounts (user_id, github_user_id, github_login, linked_at, disconnected_at)
+                VALUES (CAST(:user_id AS UUID), CAST(:github_user_id AS BIGINT), :github_login, CURRENT_TIMESTAMP, NULL)
+                ON CONFLICT (user_id) WHERE disconnected_at IS NULL DO UPDATE
+                SET github_login = EXCLUDED.github_login,
+                    linked_at = CURRENT_TIMESTAMP,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE public.github_user_accounts.github_user_id = EXCLUDED.github_user_id
+            SQL);
+            $insertStmt->execute(['user_id' => $uid, 'github_user_id' => $githubId, 'github_login' => $login]);
+            return $insertStmt->rowCount() === 1;
         },
         static function (string $uid, string $login) use ($pdo): void {
-            $stmt = $pdo->prepare('UPDATE public.users SET github_username = :login, updated_at = CURRENT_TIMESTAMP WHERE id = CAST(:user_id AS UUID)');
-            $stmt->execute(['login' => $login, 'user_id' => $uid]);
-            if ($stmt->rowCount() !== 1) {
+            $existsStmt = $pdo->prepare('SELECT 1 FROM public.users WHERE id = CAST(:user_id AS UUID) LIMIT 1');
+            $existsStmt->execute(['user_id' => $uid]);
+            if ($existsStmt->fetchColumn() === false) {
                 throw new RuntimeException('Profil FairShare tidak ditemukan untuk akun aktif.');
+            }
+
+            $conflictStmt = $pdo->prepare('SELECT 1 FROM public.users WHERE github_username = :login AND id <> CAST(:user_id AS UUID) LIMIT 1');
+            $conflictStmt->execute(['login' => $login, 'user_id' => $uid]);
+            if ($conflictStmt->fetchColumn() !== false) {
+                // Legacy github_username collision on another user must not block verified numeric ID linking
+                // and must never alter another FairShare user's profile.
+                return;
+            }
+
+            $pdo->exec('SAVEPOINT fs_github_users_username');
+            try {
+                $stmt = $pdo->prepare('UPDATE public.users SET github_username = :login, updated_at = CURRENT_TIMESTAMP WHERE id = CAST(:user_id AS UUID)');
+                $stmt->execute(['login' => $login, 'user_id' => $uid]);
+                if ($stmt->rowCount() !== 1) {
+                    throw new RuntimeException('Profil FairShare tidak ditemukan untuk akun aktif.');
+                }
+                $pdo->exec('RELEASE SAVEPOINT fs_github_users_username');
+            } catch (PDOException $e) {
+                $pdo->exec('ROLLBACK TO SAVEPOINT fs_github_users_username');
+                $pdo->exec('RELEASE SAVEPOINT fs_github_users_username');
+                if ($e->getCode() === '23505') {
+                    return;
+                }
+                throw $e;
             }
         },
         static fn() => $pdo->commit(),
@@ -349,4 +438,849 @@ function fs_github_disconnect(PDO $pdo, string $userId): void
         static fn() => $pdo->commit(),
         static function () use ($pdo): void { if ($pdo->inTransaction()) $pdo->rollBack(); }
     );
+}
+
+function fs_github_base64url_encode(string $data): string
+{
+    return rtrim(strtr(base64_encode($data), '+/', '-_'), '=');
+}
+
+function fs_github_resolve_private_key(string $rawValue): string
+{
+    $trimmed = trim($rawValue);
+    if ($trimmed === '') {
+        return '';
+    }
+    if (str_contains($trimmed, '-----BEGIN')) {
+        return str_replace(["\r\n", "\\n"], "\n", $trimmed);
+    }
+    // Support reading a PEM file from a safe, readable path (never directory traversal).
+    if (!str_contains($trimmed, '..') && is_file($trimmed) && is_readable($trimmed)) {
+        $contents = file_get_contents($trimmed);
+        if (is_string($contents) && str_contains($contents, '-----BEGIN')) {
+            return str_replace("\r\n", "\n", trim($contents));
+        }
+    }
+    return '';
+}
+
+function fs_github_app_config(): array
+{
+    $appId = trim(app_env('GITHUB_APP_ID'));
+    $privateKey = fs_github_resolve_private_key(app_env('GITHUB_APP_PRIVATE_KEY'));
+    if ($appId === '' || !preg_match('/^[0-9]+$/', $appId) || $privateKey === '') {
+        throw new RuntimeException('Konfigurasi GitHub App (App ID / Private Key) belum lengkap.');
+    }
+    return [
+        'app_id' => $appId,
+        'private_key' => $privateKey,
+    ];
+}
+
+function fs_github_app_configured(): bool
+{
+    try {
+        fs_github_config();
+        fs_github_app_config();
+        return true;
+    } catch (Throwable $e) {
+        return false;
+    }
+}
+
+function fs_github_webhook_secret(): string
+{
+    $secret = trim(app_env('GITHUB_WEBHOOK_SECRET'));
+    if ($secret === '') {
+        throw new RuntimeException('GITHUB_WEBHOOK_SECRET belum dikonfigurasi.');
+    }
+    return $secret;
+}
+
+function fs_github_webhook_configured(): bool
+{
+    return trim(app_env('GITHUB_WEBHOOK_SECRET')) !== '';
+}
+
+function fs_github_app_jwt(string $appId, string $privateKeyPem, ?int $now = null): string
+{
+    $appId = trim($appId);
+    if ($appId === '' || !preg_match('/^[0-9]+$/', $appId)) {
+        throw new InvalidArgumentException('GitHub App ID tidak valid.');
+    }
+    $key = openssl_pkey_get_private($privateKeyPem);
+    if ($key === false) {
+        throw new RuntimeException('Private key GitHub App tidak valid.');
+    }
+    $issuedAt = ($now ?? time()) - 60;
+    $expiresAt = ($now ?? time()) + 540;
+    $header = fs_github_base64url_encode(json_encode(['alg' => 'RS256', 'typ' => 'JWT'], JSON_THROW_ON_ERROR));
+    $payload = fs_github_base64url_encode(json_encode([
+        'iat' => $issuedAt,
+        'exp' => $expiresAt,
+        'iss' => $appId,
+    ], JSON_THROW_ON_ERROR));
+    $signingInput = $header . '.' . $payload;
+    $signature = '';
+    if (!openssl_sign($signingInput, $signature, $key, OPENSSL_ALGO_SHA256)) {
+        throw new RuntimeException('Gagal menandatangani JWT GitHub App.');
+    }
+    return $signingInput . '.' . fs_github_base64url_encode($signature);
+}
+
+/** @return array{token:string,expires_at:string} */
+function fs_github_create_installation_token(int $installationId, array $appConfig, ?callable $transport = null, ?int $now = null): array
+{
+    if ($installationId <= 0) {
+        throw new InvalidArgumentException('GitHub installation ID tidak valid.');
+    }
+    $jwt = fs_github_app_jwt((string) $appConfig['app_id'], (string) $appConfig['private_key'], $now);
+    $url = 'https://api.github.com/app/installations/' . $installationId . '/access_tokens';
+    $data = fs_github_http_json('POST', $url, [], [
+        'Authorization: Bearer ' . $jwt,
+        'X-GitHub-Api-Version: 2022-11-28',
+    ], $transport);
+    unset($jwt);
+    $token = trim((string) ($data['token'] ?? ''));
+    if ($token === '') {
+        throw new RuntimeException('GitHub tidak mengembalikan installation access token.');
+    }
+    return [
+        'token' => $token,
+        'expires_at' => (string) ($data['expires_at'] ?? ''),
+    ];
+}
+
+function fs_github_token_expired(?string $expiresAt, ?int $now = null): bool
+{
+    $expiresAt = trim((string) $expiresAt);
+    if ($expiresAt === '') {
+        return false;
+    }
+    $ts = strtotime($expiresAt);
+    return $ts !== false && $ts <= (($now ?? time()) + 60);
+}
+
+function fs_github_verify_webhook_signature(string $rawBody, string $signatureHeader, string $secret): bool
+{
+    $secret = trim($secret);
+    $signatureHeader = trim($signatureHeader);
+    if ($secret === '' || $signatureHeader === '' || !str_starts_with($signatureHeader, 'sha256=')) {
+        return false;
+    }
+    $expected = 'sha256=' . hash_hmac('sha256', $rawBody, $secret);
+    return hash_equals($expected, $signatureHeader);
+}
+
+function fs_github_http_get_with_token(string $url, string $token, ?callable $transport = null): array
+{
+    return fs_github_http_json('GET', $url, [], [
+        'Authorization: Bearer ' . $token,
+        'X-GitHub-Api-Version: 2022-11-28',
+    ], $transport);
+}
+
+function fs_github_fetch_installation_repositories(string $installationToken, ?callable $transport = null): array
+{
+    $data = fs_github_http_get_with_token('https://api.github.com/installation/repositories?per_page=100', $installationToken, $transport);
+    $repos = $data['repositories'] ?? [];
+    return is_array($repos) ? $repos : [];
+}
+
+function fs_github_fetch_commit_detail(string $owner, string $repo, string $sha, string $installationToken, ?callable $transport = null): array
+{
+    $url = 'https://api.github.com/repos/' . rawurlencode($owner) . '/' . rawurlencode($repo) . '/commits/' . rawurlencode($sha);
+    return fs_github_http_get_with_token($url, $installationToken, $transport);
+}
+
+function fs_github_fetch_repository_commits(string $owner, string $repo, string $sinceIso, string $installationToken, ?callable $transport = null): array
+{
+    $url = 'https://api.github.com/repos/' . rawurlencode($owner) . '/' . rawurlencode($repo)
+        . '/commits?since=' . rawurlencode($sinceIso) . '&per_page=100';
+    $data = fs_github_http_get_with_token($url, $installationToken, $transport);
+    return array_is_list($data) ? $data : [];
+}
+
+function fs_github_upsert_installation(PDO $pdo, array $installationPayload, string $status = 'active', ?string $installedByUserId = null): string
+{
+    $githubInstallationId = (int) fs_github_normalize_user_id($installationPayload['id'] ?? null);
+    $account = is_array($installationPayload['account'] ?? null) ? $installationPayload['account'] : [];
+    $accountType = (string) ($account['type'] ?? 'User');
+    if (!in_array($accountType, ['User', 'Organization'], true)) {
+        throw new InvalidArgumentException('Tipe akun instalasi GitHub tidak valid.');
+    }
+    $accountGithubId = fs_github_normalize_user_id($account['id'] ?? null);
+    $accountLogin = trim((string) ($account['login'] ?? ''));
+    if ($accountLogin === '' || strlen($accountLogin) > 100) {
+        throw new InvalidArgumentException('Login akun instalasi GitHub tidak valid.');
+    }
+    if (!in_array($status, ['active', 'suspended', 'uninstalled', 'access_lost'], true)) {
+        throw new InvalidArgumentException('Status instalasi GitHub tidak valid.');
+    }
+    $permissionsJson = json_encode(
+        is_array($installationPayload['permissions'] ?? null) ? $installationPayload['permissions'] : new stdClass(),
+        JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR
+    );
+    $suspendedAt = $status === 'suspended' ? gmdate('c') : null;
+    $uninstalledAt = $status === 'uninstalled' ? gmdate('c') : null;
+
+    $stmt = $pdo->prepare(<<<'SQL'
+        INSERT INTO public.github_app_installations (
+            github_installation_id, account_type, account_github_id, account_login,
+            installed_by_user_id, status, permissions, suspended_at, uninstalled_at
+        ) VALUES (
+            CAST(:github_installation_id AS BIGINT), :account_type, CAST(:account_github_id AS BIGINT), :account_login,
+            CAST(:installed_by_user_id AS UUID), :status, CAST(:permissions AS JSONB),
+            CAST(:suspended_at AS TIMESTAMPTZ), CAST(:uninstalled_at AS TIMESTAMPTZ)
+        )
+        ON CONFLICT (github_installation_id) DO UPDATE
+        SET account_type = EXCLUDED.account_type,
+            account_github_id = EXCLUDED.account_github_id,
+            account_login = EXCLUDED.account_login,
+            status = EXCLUDED.status,
+            permissions = EXCLUDED.permissions,
+            suspended_at = CASE WHEN EXCLUDED.status = 'suspended' THEN COALESCE(public.github_app_installations.suspended_at, CURRENT_TIMESTAMP) ELSE NULL END,
+            uninstalled_at = CASE WHEN EXCLUDED.status = 'uninstalled' THEN COALESCE(public.github_app_installations.uninstalled_at, CURRENT_TIMESTAMP) ELSE NULL END,
+            updated_at = CURRENT_TIMESTAMP
+        RETURNING id::text
+    SQL);
+    $stmt->execute([
+        'github_installation_id' => (string) $githubInstallationId,
+        'account_type' => $accountType,
+        'account_github_id' => $accountGithubId,
+        'account_login' => $accountLogin,
+        'installed_by_user_id' => $installedByUserId !== null && valid_uuid($installedByUserId) ? $installedByUserId : null,
+        'status' => $status,
+        'permissions' => $permissionsJson,
+        'suspended_at' => $suspendedAt,
+        'uninstalled_at' => $uninstalledAt,
+    ]);
+    return (string) $stmt->fetchColumn();
+}
+
+function fs_github_upsert_repository(PDO $pdo, string $taskId, string $installationUuid, array $repoPayload, string $status = 'active'): string
+{
+    if (!valid_uuid($taskId) || !valid_uuid($installationUuid)) {
+        throw new InvalidArgumentException('Task atau installation UUID tidak valid.');
+    }
+    if (!in_array($status, ['active', 'access_lost', 'disabled'], true)) {
+        throw new InvalidArgumentException('Status repository GitHub tidak valid.');
+    }
+    $githubRepoId = fs_github_normalize_user_id($repoPayload['id'] ?? null);
+    $fullName = trim((string) ($repoPayload['full_name'] ?? ''));
+    $parts = explode('/', $fullName);
+    if (count($parts) !== 2) {
+        throw new InvalidArgumentException('Nama repository GitHub tidak valid.');
+    }
+    [$ownerLogin, $repoName] = $parts;
+    $owner = is_array($repoPayload['owner'] ?? null) ? $repoPayload['owner'] : [];
+    $ownerGithubId = fs_github_normalize_user_id($owner['id'] ?? ($repoPayload['owner_github_id'] ?? null));
+    $isPrivate = !empty($repoPayload['private']) ? 'true' : 'false';
+
+    $stmt = $pdo->prepare(<<<'SQL'
+        INSERT INTO public.github_repositories (
+            task_id, task_type, installation_id, github_repository_id,
+            owner_github_id, owner_login, repository_name, full_name, private, status, verified_at
+        ) VALUES (
+            CAST(:task_id AS UUID), 'github', CAST(:installation_id AS UUID), CAST(:github_repository_id AS BIGINT),
+            CAST(:owner_github_id AS BIGINT), :owner_login, :repository_name, :full_name, CAST(:private AS BOOLEAN),
+            :status, CURRENT_TIMESTAMP
+        )
+        ON CONFLICT (task_id) DO UPDATE
+        SET installation_id = EXCLUDED.installation_id,
+            github_repository_id = EXCLUDED.github_repository_id,
+            owner_github_id = EXCLUDED.owner_github_id,
+            owner_login = EXCLUDED.owner_login,
+            repository_name = EXCLUDED.repository_name,
+            full_name = EXCLUDED.full_name,
+            private = EXCLUDED.private,
+            status = EXCLUDED.status,
+            verified_at = CURRENT_TIMESTAMP,
+            updated_at = CURRENT_TIMESTAMP
+        RETURNING id::text
+    SQL);
+    $stmt->execute([
+        'task_id' => $taskId,
+        'installation_id' => $installationUuid,
+        'github_repository_id' => $githubRepoId,
+        'owner_github_id' => $ownerGithubId,
+        'owner_login' => $ownerLogin,
+        'repository_name' => $repoName,
+        'full_name' => $fullName,
+        'private' => $isPrivate,
+        'status' => $status,
+    ]);
+    $repositoryUuid = (string) $stmt->fetchColumn();
+
+    $syncInit = $pdo->prepare(<<<'SQL'
+        INSERT INTO public.github_sync_state (repository_id, sync_status)
+        VALUES (CAST(:repository_id AS UUID), 'pending')
+        ON CONFLICT (repository_id) DO NOTHING
+    SQL);
+    $syncInit->execute(['repository_id' => $repositoryUuid]);
+    return $repositoryUuid;
+}
+
+function fs_github_mark_installation_repositories_access_lost(PDO $pdo, string $installationUuid, ?array $githubRepoIds = null): int
+{
+    if (!valid_uuid($installationUuid)) {
+        return 0;
+    }
+    if ($githubRepoIds === null) {
+        $stmt = $pdo->prepare("UPDATE public.github_repositories SET status = 'access_lost', updated_at = CURRENT_TIMESTAMP WHERE installation_id = CAST(:installation_id AS UUID)");
+        $stmt->execute(['installation_id' => $installationUuid]);
+        return $stmt->rowCount();
+    }
+    $count = 0;
+    $stmt = $pdo->prepare("UPDATE public.github_repositories SET status = 'access_lost', updated_at = CURRENT_TIMESTAMP WHERE installation_id = CAST(:installation_id AS UUID) AND github_repository_id = CAST(:repo_id AS BIGINT)");
+    foreach ($githubRepoIds as $rawId) {
+        $repoId = fs_github_normalize_user_id($rawId);
+        $stmt->execute(['installation_id' => $installationUuid, 'repo_id' => $repoId]);
+        $count += $stmt->rowCount();
+    }
+    return $count;
+}
+
+function fs_github_resolve_verified_user_id(PDO $pdo, string $githubNumericUserId): ?string
+{
+    $normalized = fs_github_normalize_user_id($githubNumericUserId);
+    $stmt = $pdo->prepare("SELECT user_id::text FROM public.github_user_accounts WHERE github_user_id = CAST(:gid AS BIGINT) AND disconnected_at IS NULL LIMIT 1");
+    $stmt->execute(['gid' => $normalized]);
+    $userId = $stmt->fetchColumn();
+    return is_string($userId) && valid_uuid($userId) ? $userId : null;
+}
+
+/**
+ * Validate and ingest normalized commit items into telemetry_logs without double-counting.
+ * Each commit item: ['sha' => string, 'timestamp' => string, 'author_github_id' => ?string, 'message' => ?string]
+ * @return array{inserted:int,valid:int,unattributed:int,skipped_duplicates:int}
+ */
+function fs_github_ingest_commits(
+    array $commits,
+    array $taskContext,
+    callable $authorResolver,
+    callable $validator,
+    callable $inserter,
+    string $repositoryFullName,
+    ?string $deliveryId = null
+): array {
+    $inserted = 0;
+    $valid = 0;
+    $unattributed = 0;
+    $skippedDuplicates = 0;
+
+    foreach ($commits as $commit) {
+        if (!is_array($commit)) {
+            continue;
+        }
+        $sha = strtolower(trim((string) ($commit['sha'] ?? '')));
+        if ($sha === '' || !preg_match('/^[0-9a-f]{7,64}$/', $sha)) {
+            continue;
+        }
+        $timestamp = trim((string) ($commit['timestamp'] ?? ''));
+        if ($timestamp === '') {
+            continue;
+        }
+        $authorGithubId = $commit['author_github_id'] ?? null;
+        $userId = null;
+        $actorAttributed = false;
+        if ($authorGithubId !== null && $authorGithubId !== '') {
+            $normalizedAuthorId = fs_github_normalize_user_id($authorGithubId);
+            $userId = $authorResolver($normalizedAuthorId);
+            $actorAttributed = ($userId !== null && $userId !== '');
+        } else {
+            $normalizedAuthorId = null;
+        }
+
+        $externalId = 'github:commit:' . $sha;
+        $event = [
+            'source' => 'github',
+            'external_id' => $externalId,
+            'task_id' => (string) ($taskContext['task_id'] ?? ''),
+            'group_id' => (string) ($taskContext['group_id'] ?? ''),
+            'user_id' => $userId,
+            'action_type' => 'edit',
+            'activity_timestamp' => $timestamp,
+            'raw_delta' => 1.0,
+            'actor_attributed' => $actorAttributed,
+            'is_current_user' => $actorAttributed,
+            'attribution_method' => $actorAttributed ? 'github_app_numeric_id' : 'unverified_github_author',
+        ];
+        $validation = $validator($event, $taskContext);
+
+        $metadata = [
+            'validation_status' => $validation['validation_status'],
+            'validation_reason' => $validation['validation_reason'],
+            'reason_description' => $validation['reason_description'],
+            'validation_version' => $validation['validation_version'],
+            'validated_at' => $validation['validated_at'],
+            'actor_attributed' => $validation['actor_attributed'],
+            'attribution_method' => $validation['attribution_method'],
+            'commit_sha' => $sha,
+            'repository' => $repositoryFullName,
+        ];
+        if ($normalizedAuthorId !== null) {
+            $metadata['github_user_id'] = $normalizedAuthorId;
+        }
+        if ($deliveryId !== null && $deliveryId !== '') {
+            $metadata['github_delivery_id'] = $deliveryId;
+        }
+
+        $rowCount = (int) $inserter([
+            'task_id' => (string) ($taskContext['task_id'] ?? ''),
+            'group_id' => (string) ($taskContext['group_id'] ?? ''),
+            'user_id' => $actorAttributed ? $userId : null,
+            'external_id' => $externalId,
+            'activity_timestamp' => $timestamp,
+            'raw_delta' => (float) $validation['raw_delta'],
+            'filtered_delta' => (float) $validation['filtered_delta'],
+            'metadata' => $metadata,
+        ]);
+
+        if ($rowCount > 0) {
+            $inserted += $rowCount;
+            if ($validation['is_valid']) {
+                $valid++;
+            } else {
+                $unattributed++;
+            }
+        } else {
+            $skippedDuplicates++;
+        }
+    }
+
+    return [
+        'inserted' => $inserted,
+        'valid' => $valid,
+        'unattributed' => $unattributed,
+        'skipped_duplicates' => $skippedDuplicates,
+    ];
+}
+
+function fs_github_insert_telemetry_row(PDO $pdo, array $row): int
+{
+    $stmt = $pdo->prepare(<<<'SQL'
+        INSERT INTO public.telemetry_logs (
+            task_id, group_id, user_id, source, external_id,
+            activity_timestamp, raw_delta, filtered_delta, metadata, created_at
+        ) VALUES (
+            CAST(:task_id AS UUID), CAST(:group_id AS UUID), CAST(:user_id AS UUID),
+            'github', :external_id, :activity_timestamp,
+            :raw_delta, :filtered_delta, CAST(:metadata AS JSONB), CURRENT_TIMESTAMP
+        )
+        ON CONFLICT (task_id, source, external_id)
+        WHERE task_id IS NOT NULL AND external_id IS NOT NULL
+        DO NOTHING
+    SQL);
+    $stmt->execute([
+        'task_id' => $row['task_id'],
+        'group_id' => $row['group_id'],
+        'user_id' => $row['user_id'],
+        'external_id' => $row['external_id'],
+        'activity_timestamp' => $row['activity_timestamp'],
+        'raw_delta' => $row['raw_delta'],
+        'filtered_delta' => $row['filtered_delta'],
+        'metadata' => json_encode($row['metadata'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+    ]);
+    return $stmt->rowCount();
+}
+
+function fs_github_link_task_repository(PDO $pdo, string $taskId, ?callable $transport = null): array
+{
+    if (!valid_uuid($taskId)) {
+        throw new InvalidArgumentException('ID tugas tidak valid.');
+    }
+    $taskStmt = $pdo->prepare("SELECT id::text AS id, task_type, external_resource_id FROM public.tasks WHERE id = CAST(:task_id AS UUID) LIMIT 1");
+    $taskStmt->execute(['task_id' => $taskId]);
+    $task = $taskStmt->fetch(PDO::FETCH_ASSOC);
+    if (!$task || ($task['task_type'] ?? '') !== 'github' || empty($task['external_resource_id'])) {
+        throw new RuntimeException('Tugas GitHub belum memiliki URL repository yang valid.');
+    }
+    $fullName = (string) $task['external_resource_id'];
+    $appConfig = fs_github_app_config();
+
+    $instStmt = $pdo->query("SELECT id::text AS id, github_installation_id FROM public.github_app_installations WHERE status = 'active' ORDER BY updated_at DESC");
+    $installations = $instStmt ? $instStmt->fetchAll(PDO::FETCH_ASSOC) : [];
+
+    // Fallback: query GitHub App installations API if DB has none yet.
+    if ($installations === []) {
+        $jwt = fs_github_app_jwt((string) $appConfig['app_id'], (string) $appConfig['private_key']);
+        $apiInstalls = fs_github_http_get_with_token('https://api.github.com/app/installations?per_page=100', $jwt, $transport);
+        unset($jwt);
+        if (array_is_list($apiInstalls)) {
+            foreach ($apiInstalls as $apiInst) {
+                if (!is_array($apiInst) || empty($apiInst['id'])) {
+                    continue;
+                }
+                $status = !empty($apiInst['suspended_at']) ? 'suspended' : 'active';
+                $uuid = fs_github_upsert_installation($pdo, $apiInst, $status);
+                if ($status === 'active') {
+                    $installations[] = ['id' => $uuid, 'github_installation_id' => (int) $apiInst['id']];
+                }
+            }
+        }
+    }
+
+    foreach ($installations as $inst) {
+        $tokenInfo = fs_github_create_installation_token((int) $inst['github_installation_id'], $appConfig, $transport);
+        $token = $tokenInfo['token'];
+        try {
+            $repos = fs_github_fetch_installation_repositories($token, $transport);
+        } finally {
+            unset($token);
+        }
+        foreach ($repos as $repo) {
+            if (!is_array($repo)) {
+                continue;
+            }
+            if (strcasecmp((string) ($repo['full_name'] ?? ''), $fullName) === 0) {
+                $repoUuid = fs_github_upsert_repository($pdo, $taskId, (string) $inst['id'], $repo, 'active');
+                $updTask = $pdo->prepare("UPDATE public.tasks SET sync_status = 'connected', sync_error = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = CAST(:task_id AS UUID)");
+                $updTask->execute(['task_id' => $taskId]);
+                return ['repository_id' => $repoUuid, 'installation_id' => (string) $inst['id'], 'full_name' => (string) $repo['full_name']];
+            }
+        }
+    }
+
+    throw new RuntimeException('Repository ' . $fullName . ' belum diizinkan pada instalasi GitHub App aktif.');
+}
+
+function fs_github_acquire_sync_lock(PDO $pdo, string $repositoryUuid, string $lockToken, int $ttlSeconds = 300): bool
+{
+    $stmt = $pdo->prepare(<<<'SQL'
+        UPDATE public.github_sync_state
+        SET sync_lock_token = CAST(:lock_token AS UUID),
+            sync_locked_until = CURRENT_TIMESTAMP + (CAST(:ttl AS INTEGER) * INTERVAL '1 second'),
+            sync_started_at = CURRENT_TIMESTAMP,
+            sync_status = 'running',
+            error_code = NULL,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE repository_id = CAST(:repository_id AS UUID)
+          AND (sync_lock_token IS NULL OR sync_locked_until < CURRENT_TIMESTAMP)
+    SQL);
+    $stmt->execute([
+        'lock_token' => $lockToken,
+        'ttl' => max(30, $ttlSeconds),
+        'repository_id' => $repositoryUuid,
+    ]);
+    return $stmt->rowCount() === 1;
+}
+
+function fs_github_release_sync_lock(PDO $pdo, string $repositoryUuid, string $lockToken, string $status, ?string $headSha = null, ?string $errorCode = null): void
+{
+    $stmt = $pdo->prepare(<<<'SQL'
+        UPDATE public.github_sync_state
+        SET sync_lock_token = NULL,
+            sync_locked_until = NULL,
+            sync_status = :status,
+            last_seen_head_sha = COALESCE(:head_sha, last_seen_head_sha),
+            last_successful_sync_at = CASE WHEN :status = 'synced' THEN CURRENT_TIMESTAMP ELSE last_successful_sync_at END,
+            error_code = :error_code,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE repository_id = CAST(:repository_id AS UUID)
+          AND sync_lock_token = CAST(:lock_token AS UUID)
+    SQL);
+    $stmt->execute([
+        'status' => $status,
+        'head_sha' => $headSha,
+        'error_code' => $errorCode !== null ? mb_substr($errorCode, 0, 80) : null,
+        'repository_id' => $repositoryUuid,
+        'lock_token' => $lockToken,
+    ]);
+}
+
+function fs_github_sync_task(string $taskId, ?PDO $pdo = null, ?callable $transport = null): array
+{
+    if (!valid_uuid($taskId)) {
+        throw new InvalidArgumentException('ID tugas tidak valid.');
+    }
+    $pdo = $pdo ?? require_db();
+    require_once FS_ROOT . '/includes/telemetry_validator.php';
+
+    $repoStmt = $pdo->prepare(<<<'SQL'
+        SELECT
+            gr.id::text AS repository_uuid,
+            gr.owner_login,
+            gr.repository_name,
+            gr.full_name,
+            gr.status AS repo_status,
+            gr.sync_from::text AS sync_from,
+            gai.github_installation_id,
+            gai.status AS installation_status,
+            gss.last_successful_sync_at::text AS last_successful_sync_at,
+            gss.overlap_window_seconds
+        FROM public.github_repositories gr
+        JOIN public.github_app_installations gai ON gai.id = gr.installation_id
+        LEFT JOIN public.github_sync_state gss ON gss.repository_id = gr.id
+        WHERE gr.task_id = CAST(:task_id AS UUID)
+        LIMIT 1
+    SQL);
+    $repoStmt->execute(['task_id' => $taskId]);
+    $repoRow = $repoStmt->fetch(PDO::FETCH_ASSOC);
+    if (!$repoRow) {
+        $linked = fs_github_link_task_repository($pdo, $taskId, $transport);
+        $repoStmt->execute(['task_id' => $taskId]);
+        $repoRow = $repoStmt->fetch(PDO::FETCH_ASSOC);
+        if (!$repoRow) {
+            throw new RuntimeException('Repository GitHub gagal dihubungkan (' . ($linked['full_name'] ?? '') . ').');
+        }
+    }
+    if (($repoRow['installation_status'] ?? '') !== 'active' || ($repoRow['repo_status'] ?? '') !== 'active') {
+        throw new RuntimeException('Instalasi atau akses repository GitHub App sedang tidak aktif.');
+    }
+
+    $taskContext = fs_fetch_task_validation_context($taskId, $pdo);
+    if (!$taskContext || ($taskContext['task_type'] ?? '') !== 'github') {
+        throw new RuntimeException('Konteks tugas GitHub tidak valid.');
+    }
+
+    $lockToken = sprintf(
+        '%04x%04x-%04x-%04x-%04x-%04x%04x%04x',
+        random_int(0, 0xffff), random_int(0, 0xffff),
+        random_int(0, 0xffff),
+        random_int(0, 0x0fff) | 0x4000,
+        random_int(0, 0x3fff) | 0x8000,
+        random_int(0, 0xffff), random_int(0, 0xffff), random_int(0, 0xffff)
+    );
+    $repositoryUuid = (string) $repoRow['repository_uuid'];
+    if (!fs_github_acquire_sync_lock($pdo, $repositoryUuid, $lockToken)) {
+        throw new RuntimeException('Sinkronisasi repository GitHub sedang berjalan. Tunggu beberapa saat.');
+    }
+
+    $finalStatus = 'error';
+    $headSha = null;
+    $errorCode = 'SYNC_FAILED';
+    $result = ['inserted' => 0, 'valid' => 0, 'unattributed' => 0, 'skipped_duplicates' => 0, 'status' => 'error'];
+
+    try {
+        $appConfig = fs_github_app_config();
+        $tokenInfo = fs_github_create_installation_token((int) $repoRow['github_installation_id'], $appConfig, $transport);
+        $token = $tokenInfo['token'];
+        $overlap = max(0, (int) ($repoRow['overlap_window_seconds'] ?? 86400));
+        $baseTs = !empty($repoRow['last_successful_sync_at'])
+            ? max(0, (int) strtotime((string) $repoRow['last_successful_sync_at']) - $overlap)
+            : max(0, (int) strtotime((string) $repoRow['sync_from']) - $overlap);
+        $sinceIso = gmdate('Y-m-d\TH:i:s\Z', $baseTs);
+
+        try {
+            $rawCommits = fs_github_fetch_repository_commits(
+                (string) $repoRow['owner_login'],
+                (string) $repoRow['repository_name'],
+                $sinceIso,
+                $token,
+                $transport
+            );
+        } finally {
+            unset($token);
+        }
+
+        $normalizedCommits = [];
+        foreach ($rawCommits as $item) {
+            if (!is_array($item) || empty($item['sha'])) {
+                continue;
+            }
+            if ($headSha === null) {
+                $headSha = (string) $item['sha'];
+            }
+            $commitData = is_array($item['commit'] ?? null) ? $item['commit'] : [];
+            $authorMeta = is_array($commitData['author'] ?? null) ? $commitData['author'] : [];
+            $committerMeta = is_array($commitData['committer'] ?? null) ? $commitData['committer'] : [];
+            $authorObj = is_array($item['author'] ?? null) ? $item['author'] : [];
+            $normalizedCommits[] = [
+                'sha' => (string) $item['sha'],
+                'timestamp' => (string) ($authorMeta['date'] ?? ($committerMeta['date'] ?? '')),
+                'author_github_id' => $authorObj['id'] ?? null,
+            ];
+        }
+
+        $result = fs_github_ingest_commits(
+            $normalizedCommits,
+            $taskContext,
+            static fn(string $gid): ?string => fs_github_resolve_verified_user_id($pdo, $gid),
+            static fn(array $event, array $ctx): array => fs_validate_telemetry_event($event, $ctx, $pdo),
+            static fn(array $row): int => fs_github_insert_telemetry_row($pdo, $row),
+            (string) $repoRow['full_name']
+        );
+        $finalStatus = 'synced';
+        $errorCode = null;
+        $result['status'] = 'synced';
+
+        $updTask = $pdo->prepare("UPDATE public.tasks SET sync_status = 'synced', last_synced_at = CURRENT_TIMESTAMP, sync_error = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = CAST(:task_id AS UUID)");
+        $updTask->execute(['task_id' => $taskId]);
+        return $result;
+    } catch (Throwable $e) {
+        $errorCode = 'GITHUB_SYNC_ERROR';
+        $safeMsg = mb_substr(trim($e->getMessage()), 0, 220);
+        $updTask = $pdo->prepare("UPDATE public.tasks SET sync_status = 'error', sync_error = :err, updated_at = CURRENT_TIMESTAMP WHERE id = CAST(:task_id AS UUID)");
+        $updTask->execute(['err' => $safeMsg, 'task_id' => $taskId]);
+        throw $e;
+    } finally {
+        fs_github_release_sync_lock($pdo, $repositoryUuid, $lockToken, $finalStatus, $headSha, $errorCode);
+    }
+}
+
+function fs_github_handle_webhook_event(
+    PDO $pdo,
+    string $eventName,
+    array $payload,
+    ?string $deliveryId = null,
+    ?callable $transport = null
+): array {
+    $eventName = strtolower(trim($eventName));
+    $action = strtolower(trim((string) ($payload['action'] ?? '')));
+
+    if ($eventName === 'ping') {
+        return ['ok' => true, 'event' => 'ping'];
+    }
+
+    if ($eventName === 'installation') {
+        $inst = is_array($payload['installation'] ?? null) ? $payload['installation'] : null;
+        if ($inst === null) {
+            throw new InvalidArgumentException('Payload installation tidak valid.');
+        }
+        $status = match ($action) {
+            'deleted' => 'uninstalled',
+            'suspend' => 'suspended',
+            default => 'active',
+        };
+        $instUuid = fs_github_upsert_installation($pdo, $inst, $status);
+        if ($status === 'uninstalled') {
+            fs_github_mark_installation_repositories_access_lost($pdo, $instUuid, null);
+        } elseif ($status === 'active' && is_array($payload['repositories'] ?? null)) {
+            $repoStmt = $pdo->prepare("SELECT id::text FROM public.tasks WHERE task_type = 'github' AND LOWER(external_resource_id) = LOWER(:full_name) LIMIT 1");
+            foreach ($payload['repositories'] as $repo) {
+                if (!is_array($repo) || empty($repo['full_name'])) {
+                    continue;
+                }
+                $repoStmt->execute(['full_name' => (string) $repo['full_name']]);
+                $taskId = $repoStmt->fetchColumn();
+                if (is_string($taskId) && valid_uuid($taskId)) {
+                    $repo['owner'] = $repo['owner'] ?? ($inst['account'] ?? []);
+                    fs_github_upsert_repository($pdo, $taskId, $instUuid, $repo, 'active');
+                }
+            }
+        }
+        return ['ok' => true, 'event' => 'installation', 'action' => $action, 'status' => $status];
+    }
+
+    if ($eventName === 'installation_repositories') {
+        $inst = is_array($payload['installation'] ?? null) ? $payload['installation'] : null;
+        if ($inst === null) {
+            throw new InvalidArgumentException('Payload installation_repositories tidak valid.');
+        }
+        $instUuid = fs_github_upsert_installation($pdo, $inst, 'active');
+        $addedCount = 0;
+        $removedCount = 0;
+
+        if (is_array($payload['repositories_added'] ?? null)) {
+            $repoStmt = $pdo->prepare("SELECT id::text FROM public.tasks WHERE task_type = 'github' AND LOWER(external_resource_id) = LOWER(:full_name) LIMIT 1");
+            foreach ($payload['repositories_added'] as $repo) {
+                if (!is_array($repo) || empty($repo['full_name'])) {
+                    continue;
+                }
+                $repoStmt->execute(['full_name' => (string) $repo['full_name']]);
+                $taskId = $repoStmt->fetchColumn();
+                if (is_string($taskId) && valid_uuid($taskId)) {
+                    $repo['owner'] = $repo['owner'] ?? ($inst['account'] ?? []);
+                    fs_github_upsert_repository($pdo, $taskId, $instUuid, $repo, 'active');
+                    $addedCount++;
+                }
+            }
+        }
+        if (is_array($payload['repositories_removed'] ?? null)) {
+            $removedIds = array_values(array_filter(array_map(
+                static fn($r) => is_array($r) ? ($r['id'] ?? null) : null,
+                $payload['repositories_removed']
+            )));
+            if ($removedIds !== []) {
+                $removedCount = fs_github_mark_installation_repositories_access_lost($pdo, $instUuid, $removedIds);
+            }
+        }
+        return ['ok' => true, 'event' => 'installation_repositories', 'added' => $addedCount, 'removed' => $removedCount];
+    }
+
+    if ($eventName === 'push') {
+        $instId = (int) ($payload['installation']['id'] ?? 0);
+        $repoPayload = is_array($payload['repository'] ?? null) ? $payload['repository'] : [];
+        $githubRepoId = (int) ($repoPayload['id'] ?? 0);
+        $fullName = trim((string) ($repoPayload['full_name'] ?? ''));
+        if ($instId <= 0 || $githubRepoId <= 0 || $fullName === '') {
+            throw new InvalidArgumentException('Payload push tidak memiliki installation atau repository yang valid.');
+        }
+
+        $repoStmt = $pdo->prepare(<<<'SQL'
+            SELECT
+                gr.task_id::text AS task_id,
+                gr.full_name,
+                gr.owner_login,
+                gr.repository_name,
+                gr.status AS repo_status,
+                gai.status AS installation_status
+            FROM public.github_repositories gr
+            JOIN public.github_app_installations gai ON gai.id = gr.installation_id
+            WHERE gr.github_repository_id = CAST(:repo_id AS BIGINT)
+              AND gai.github_installation_id = CAST(:inst_id AS BIGINT)
+            LIMIT 1
+        SQL);
+        $repoStmt->execute(['repo_id' => (string) $githubRepoId, 'inst_id' => (string) $instId]);
+        $linked = $repoStmt->fetch(PDO::FETCH_ASSOC);
+        if (!$linked
+            || ($linked['installation_status'] ?? '') !== 'active'
+            || ($linked['repo_status'] ?? '') !== 'active'
+            || strcasecmp((string) $linked['full_name'], $fullName) !== 0) {
+            return ['ok' => true, 'event' => 'push', 'ignored' => true, 'reason' => 'repository_not_linked_or_inactive'];
+        }
+
+        require_once FS_ROOT . '/includes/telemetry_validator.php';
+        $taskContext = fs_fetch_task_validation_context((string) $linked['task_id'], $pdo);
+        if (!$taskContext || ($taskContext['task_type'] ?? '') !== 'github') {
+            return ['ok' => true, 'event' => 'push', 'ignored' => true, 'reason' => 'invalid_task_context'];
+        }
+
+        $commits = is_array($payload['commits'] ?? null) ? $payload['commits'] : [];
+        if ($commits === []) {
+            return ['ok' => true, 'event' => 'push', 'inserted' => 0, 'valid' => 0, 'unattributed' => 0, 'skipped_duplicates' => 0];
+        }
+
+        $token = null;
+        $normalized = [];
+        foreach ($commits as $c) {
+            if (!is_array($c) || empty($c['id'])) {
+                continue;
+            }
+            $sha = (string) $c['id'];
+            $authorId = $c['author']['id'] ?? null;
+            if (($authorId === null || $authorId === '') && $instId > 0) {
+                try {
+                    if ($token === null) {
+                        $tokenInfo = fs_github_create_installation_token($instId, fs_github_app_config(), $transport);
+                        $token = $tokenInfo['token'];
+                    }
+                    $detail = fs_github_fetch_commit_detail((string) $linked['owner_login'], (string) $linked['repository_name'], $sha, $token, $transport);
+                    $authorId = $detail['author']['id'] ?? null;
+                } catch (Throwable $e) {
+                    $authorId = null;
+                }
+            }
+            $normalized[] = [
+                'sha' => $sha,
+                'timestamp' => (string) ($c['timestamp'] ?? ''),
+                'author_github_id' => $authorId,
+            ];
+        }
+        unset($token);
+
+        $stats = fs_github_ingest_commits(
+            $normalized,
+            $taskContext,
+            static fn(string $gid): ?string => fs_github_resolve_verified_user_id($pdo, $gid),
+            static fn(array $event, array $ctx): array => fs_validate_telemetry_event($event, $ctx, $pdo),
+            static fn(array $row): int => fs_github_insert_telemetry_row($pdo, $row),
+            (string) $linked['full_name'],
+            $deliveryId
+        );
+        return ['ok' => true, 'event' => 'push'] + $stats;
+    }
+
+    return ['ok' => true, 'event' => $eventName, 'ignored' => true, 'reason' => 'unsupported_event'];
 }

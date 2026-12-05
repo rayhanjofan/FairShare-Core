@@ -327,7 +327,161 @@ $aclMutationStart = strpos($migration, 'REVOKE ALL PRIVILEGES ON TABLE');
 $check('Browser-to-service membership blocker runs before migration ACL changes', $preflightBlockEnd !== false && $aclMutationStart !== false && strpos($migration, "pg_has_role('anon', 'service_role', 'MEMBER')") < $preflightBlockEnd && $preflightBlockEnd < $aclMutationStart && str_contains($migration, 'Preflight BLOCKER: browser role membership'));
 $check('Verifier remains inside READ ONLY transaction for service-role isolation checks', str_contains($verifier, "SET TRANSACTION READ ONLY") && str_contains($verifier, 'fs_runtime_browser_service_role_assessment') && str_contains($verifier, "'service_role'"));
 $check('Preflight includes both browser roles, membership classification, and separate PG16 SET query', str_contains($preflight, "('anon'), ('authenticated')") && str_contains($preflight, 'browser_is_member_of_service_role') && str_contains($preflight, 'browser_inherits_service_role_usage') && str_contains($preflight, 'browser_can_set_service_role') && str_contains($preflight, 'direct_membership_details'));
-$check('Migration checks MEMBER for both browser roles and gates USAGE/SET checks at PostgreSQL 16', str_contains($migration, "pg_has_role('anon', 'service_role', 'MEMBER')") && str_contains($migration, "pg_has_role('authenticated', 'service_role', 'MEMBER')") && str_contains($migration, '>= 160000') && str_contains($migration, "pg_has_role('anon', 'service_role', 'SET')") && str_contains($migration, "pg_has_role('authenticated', 'service_role', 'SET')") && !str_contains($migration, 'inherit_option') && !str_contains($migration, 'set_option'));
+$browserServiceSectionStart = strpos($migration, "IF pg_catalog.pg_has_role('service_role', 'anon', 'MEMBER')");
+$browserServiceSectionEnd = strpos($migration, 'Preflight BLOCKER: browser role membership');
+$browserServiceSection = ($browserServiceSectionStart !== false && $browserServiceSectionEnd !== false && $browserServiceSectionEnd > $browserServiceSectionStart)
+    ? substr($migration, $browserServiceSectionStart, $browserServiceSectionEnd - $browserServiceSectionStart)
+    : '';
+$check('Migration checks MEMBER for both browser roles and gates USAGE/SET checks at PostgreSQL 16', $browserServiceSection !== '' && str_contains($browserServiceSection, "pg_has_role('anon', 'service_role', 'MEMBER')") && str_contains($browserServiceSection, "pg_has_role('authenticated', 'service_role', 'MEMBER')") && str_contains($browserServiceSection, '>= 160000') && str_contains($browserServiceSection, "pg_has_role('anon', 'service_role', 'SET')") && str_contains($browserServiceSection, "pg_has_role('authenticated', 'service_role', 'SET')") && !str_contains($browserServiceSection, 'inherit_option') && !str_contains($browserServiceSection, 'set_option'));
+
+// Regression tests for verified postgres admin membership exception & superuser implicit handling
+$simulateMigration006MembershipGate = static function (array $roles, array $authMembers, int $serverVersionNum = 160004): string {
+    $app = $roles['fairshare_app'] ?? null;
+    $postgres = $roles['postgres'] ?? null;
+    $supabaseAdmin = $roles['supabase_admin'] ?? null;
+    if ($app === null || $postgres === null) {
+        return 'BLOCKER';
+    }
+
+    $hasVerifiedPostgresAdmin = false;
+    if ($serverVersionNum >= 160000 && $supabaseAdmin !== null) {
+        $postgresEdges = array_values(array_filter(
+            $authMembers,
+            static fn(array $edge): bool => ($edge['roleid'] ?? '') === 'fairshare_app'
+                && ($edge['member'] ?? '') === 'postgres'
+        ));
+        if ($postgresEdges !== []) {
+            $allExact = true;
+            foreach ($postgresEdges as $edge) {
+                if (($edge['grantor'] ?? null) !== 'supabase_admin'
+                    || ($edge['admin_option'] ?? false) !== true
+                    || ($edge['inherit_option'] ?? true) !== false
+                    || ($edge['set_option'] ?? true) !== false) {
+                    $allExact = false;
+                    break;
+                }
+            }
+            $hasVerifiedPostgresAdmin = $allExact;
+        }
+    }
+
+    foreach ($authMembers as $edge) {
+        if (($edge['member'] ?? '') === 'fairshare_app') {
+            return 'BLOCKER';
+        }
+        if (($edge['roleid'] ?? '') === 'fairshare_app'
+            && !($hasVerifiedPostgresAdmin && ($edge['member'] ?? '') === 'postgres')) {
+            return 'BLOCKER';
+        }
+    }
+
+    foreach ($roles as $roleName => $role) {
+        if ($roleName === 'fairshare_app') {
+            continue;
+        }
+        $isSuper = (bool) ($role['rolsuper'] ?? false);
+        if (($role['app_member_of_role'] ?? false)
+            || ($role['app_usage_of_role'] ?? false)
+            || ($serverVersionNum >= 160000 && ($role['app_set_of_role'] ?? false))) {
+            return 'BLOCKER';
+        }
+        if (!$isSuper) {
+            if (!($hasVerifiedPostgresAdmin && $roleName === 'postgres') && ($role['role_member_of_app'] ?? false)) {
+                return 'BLOCKER';
+            }
+            if (($role['role_usage_of_app'] ?? false)
+                || ($serverVersionNum >= 160000 && ($role['role_set_of_app'] ?? false))) {
+                return 'BLOCKER';
+            }
+        }
+    }
+
+    return 'PASS';
+};
+
+$baseRoles = [
+    'fairshare_app' => ['rolsuper' => false],
+    'postgres' => ['rolsuper' => false, 'role_member_of_app' => true, 'role_usage_of_app' => false, 'role_set_of_app' => false],
+    'supabase_admin' => ['rolsuper' => true, 'role_member_of_app' => true, 'role_usage_of_app' => true, 'role_set_of_app' => true],
+    'service_role' => ['rolsuper' => false],
+];
+$verifiedPostgresEdge = [[
+    'roleid' => 'fairshare_app',
+    'member' => 'postgres',
+    'grantor' => 'supabase_admin',
+    'admin_option' => true,
+    'inherit_option' => false,
+    'set_option' => false,
+]];
+
+$check(
+    'Verified postgres admin membership with supabase_admin superuser implicit privileges returns PASS',
+    $simulateMigration006MembershipGate($baseRoles, $verifiedPostgresEdge, 160004) === 'PASS'
+    && str_contains($migration, 'has_verified_postgres_admin_membership')
+    && str_contains($migration, 'm.grantor = supabase_admin_oid')
+    && str_contains($migration, 'm.admin_option IS TRUE')
+    && str_contains($migration, 'm.inherit_option IS FALSE')
+    && str_contains($migration, 'm.set_option IS FALSE')
+    && str_contains($migration, 'other_role.rolsuper IS NOT TRUE')
+    && str_contains($preflight, 'PASS (VERIFIED POSTGRES ADMIN MEMBERSHIP)')
+    && str_contains($preflight, 'PASS (SUPERUSER IMPLICIT — NOT IN pg_auth_members)')
+);
+
+$rolesWithoutPostgresEdge = $baseRoles;
+$rolesWithoutPostgresEdge['postgres']['role_member_of_app'] = false;
+$check(
+    'Superuser supabase_admin implicit pg_has_role without pg_auth_members row does not trigger false positive',
+    $simulateMigration006MembershipGate($rolesWithoutPostgresEdge, [], 160004) === 'PASS'
+);
+
+$check(
+    'fairshare_app membership of another role (e.g. postgres or service_role) returns BLOCKER',
+    $simulateMigration006MembershipGate($baseRoles, array_merge($verifiedPostgresEdge, [[
+        'roleid' => 'service_role',
+        'member' => 'fairshare_app',
+        'grantor' => 'postgres',
+        'admin_option' => false,
+        'inherit_option' => true,
+        'set_option' => true,
+    ]]), 160004) === 'BLOCKER'
+);
+
+$check(
+    'Unknown inbound membership granting disallowed access returns BLOCKER',
+    $simulateMigration006MembershipGate($baseRoles, array_merge($verifiedPostgresEdge, [[
+        'roleid' => 'fairshare_app',
+        'member' => 'anon',
+        'grantor' => 'postgres',
+        'admin_option' => false,
+        'inherit_option' => true,
+        'set_option' => false,
+    ]]), 160004) === 'BLOCKER'
+);
+
+$alteredInherit = $verifiedPostgresEdge;
+$alteredInherit[0]['inherit_option'] = true;
+$alteredSet = $verifiedPostgresEdge;
+$alteredSet[0]['set_option'] = true;
+$alteredAdmin = $verifiedPostgresEdge;
+$alteredAdmin[0]['admin_option'] = false;
+$alteredGrantor = $verifiedPostgresEdge;
+$alteredGrantor[0]['grantor'] = 'postgres';
+$check(
+    'Altering any approved postgres admin membership option or grantor returns BLOCKER',
+    $simulateMigration006MembershipGate($baseRoles, $alteredInherit, 160004) === 'BLOCKER'
+    && $simulateMigration006MembershipGate($baseRoles, $alteredSet, 160004) === 'BLOCKER'
+    && $simulateMigration006MembershipGate($baseRoles, $alteredAdmin, 160004) === 'BLOCKER'
+    && $simulateMigration006MembershipGate($baseRoles, $alteredGrantor, 160004) === 'BLOCKER'
+);
+
+$check(
+    'Migration preserves all service_role membership and isolation checks without weakening',
+    str_contains($migration, "pg_catalog.pg_has_role('service_role', 'anon', 'MEMBER')")
+    && str_contains($migration, "pg_catalog.pg_has_role('service_role', 'authenticated', 'MEMBER')")
+    && str_contains($migration, "pg_catalog.pg_has_role('service_role', 'fairshare_app', 'MEMBER')")
+    && str_contains($migration, "pg_catalog.pg_has_role('anon', 'service_role', 'MEMBER')")
+    && str_contains($migration, "pg_catalog.pg_has_role('authenticated', 'service_role', 'MEMBER')")
+);
 $check('Verifier reads direct edge and effective MEMBER/USAGE, with SET query behind PG16 gate', str_contains($verifier, 'membership.member IS NOT NULL') && str_contains($verifier, "'MEMBER') END AS browser_is_member_of_service_role") && str_contains($verifier, "'USAGE') END AS browser_inherits_service_role_usage") && str_contains($verifier, 'if ($supportsMembershipOptions)') && str_contains($verifier, "'SET') END AS browser_can_set_service_role"));
 
 // G3.2.3.9 — Supabase Storage Baseline Exception tests

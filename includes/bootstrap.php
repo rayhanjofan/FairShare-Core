@@ -929,9 +929,18 @@ function fs_is_integration_active(array $integ, ?int $now = null): bool
         return (strpos($scopes, 'drive.activity.readonly') !== false || strpos($scopes, 'drive.activity') !== false);
     }
 
-    // GitHub: belum diimplementasikan sebagai koneksi API OAuth aktif (hanya profil username)
+    // GitHub: aktif hanya bila konfigurasi GitHub App & webhook lengkap serta instalasi + akun terverifikasi.
     if ($provider === 'github') {
-        return false;
+        $githubServicePath = dirname(__DIR__) . '/integrations/github/github_service.php';
+        if (file_exists($githubServicePath)) {
+            require_once $githubServicePath;
+        }
+        $appReady = function_exists('fs_github_app_configured') && fs_github_app_configured();
+        $webhookReady = function_exists('fs_github_webhook_configured') && fs_github_webhook_configured();
+        return $appReady
+            && $webhookReady
+            && !empty($integ['account_linked'])
+            && !empty($integ['app_installed']);
     }
 
     return false;

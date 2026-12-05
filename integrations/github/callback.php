@@ -10,6 +10,7 @@ if (!fs_github_app_schema_available($pdo)) {
     redirect('../../integrations.php');
 }
 
+$stage = 'callback_start';
 try {
     $identity = fs_github_process_callback(
         $_GET,
@@ -19,8 +20,11 @@ try {
         static fn(): array => fs_github_config(),
         static fn(string $code, string $verifier, array $config): string => fs_github_exchange_code($code, $verifier, $config),
         static fn(string $token): array => fs_github_fetch_identity($token),
-        static function (string $userId, array $resolvedIdentity): void {
+        static function (string $userId, array $resolvedIdentity) use ($pdo): void {
             fs_github_link_identity($pdo, $userId, $resolvedIdentity);
+        },
+        static function (string $nextStage) use (&$stage): void {
+            $stage = $nextStage;
         }
     );
     $_SESSION['user']['github_username'] = $identity['github_login'];
@@ -28,8 +32,20 @@ try {
     flash('Akun GitHub berhasil diverifikasi dan ditautkan.');
 } catch (Throwable $e) {
     unset($token);
-    // Error details may include provider messages; never send them to the browser.
-    error_log('FairShare GitHub callback failed: ' . get_class($e) . ' [' . $e->getCode() . ']');
+    $httpStatus = 'none';
+    if (preg_match('/\bHTTP\s+(\d{3})\b/', $e->getMessage(), $httpMatch) === 1) {
+        $httpStatus = $httpMatch[1];
+    }
+    // Diagnostic log only: never log raw messages, credentials, tokens, codes, state, or payloads.
+    error_log(sprintf(
+        'FAIRSHARE_GITHUB_OAUTH_DIAGNOSTIC stage=%s class=%s code=%s file=%s line=%d http_status=%s',
+        $stage,
+        get_class($e),
+        (string) $e->getCode(),
+        basename($e->getFile()),
+        $e->getLine(),
+        $httpStatus
+    ));
     flash($e instanceof RuntimeException ? $e->getMessage() : 'Proses verifikasi GitHub gagal. Coba lagi atau hubungi administrator.', 'error');
 }
 redirect('../../integrations.php');

@@ -137,7 +137,6 @@ CREATE INDEX idx_github_sync_retry ON public.github_sync_state(sync_status, retr
 CREATE INDEX idx_github_sync_lock_expiry ON public.github_sync_state(sync_locked_until)
     WHERE sync_lock_token IS NOT NULL;
 
-
 -- FairShare G3.2: least-privilege backend access and browser-data hardening.
 -- Review and apply manually only after migration 005 and all preflight checks pass.
 -- This migration never changes application rows, schema definitions, or WEI logic.
@@ -175,6 +174,7 @@ DECLARE
     app_usage_inbound BOOLEAN;
     app_set_outbound BOOLEAN := FALSE;
     app_set_inbound BOOLEAN := FALSE;
+    has_verified_postgres_admin_membership BOOLEAN := FALSE;
     anon_service_member BOOLEAN := FALSE;
     authenticated_service_member BOOLEAN := FALSE;
     anon_service_usage BOOLEAN := FALSE;
@@ -235,9 +235,46 @@ BEGIN
         RAISE EXCEPTION 'Preflight failed: fairshare_app must LOGIN and must not be SUPERUSER, BYPASSRLS, CREATEDB, CREATEROLE, or REPLICATION';
     END IF;
 
+    -- On PostgreSQL 16+, allow only the exact Supabase-managed administrative edge
+    -- (fairshare_app granted to postgres by supabase_admin with ADMIN OPTION only,
+    -- INHERIT FALSE, SET FALSE). Never exempt any other inbound or outbound edge,
+    -- and ignore implicit superuser pg_has_role() results that lack pg_auth_members rows.
+    IF current_setting('server_version_num')::INTEGER >= 160000 THEN
+        SELECT
+            EXISTS (
+                SELECT 1
+                FROM pg_catalog.pg_auth_members m
+                WHERE m.roleid = app_oid
+                  AND m.member = postgres_oid
+                  AND supabase_admin_oid IS NOT NULL
+                  AND m.grantor = supabase_admin_oid
+                  AND m.admin_option IS TRUE
+                  AND m.inherit_option IS FALSE
+                  AND m.set_option IS FALSE
+            )
+            AND NOT EXISTS (
+                SELECT 1
+                FROM pg_catalog.pg_auth_members m
+                WHERE m.roleid = app_oid
+                  AND m.member = postgres_oid
+                  AND (
+                      supabase_admin_oid IS NULL
+                      OR m.grantor IS DISTINCT FROM supabase_admin_oid
+                      OR m.admin_option IS DISTINCT FROM TRUE
+                      OR m.inherit_option IS DISTINCT FROM FALSE
+                      OR m.set_option IS DISTINCT FROM FALSE
+                  )
+            )
+        INTO has_verified_postgres_admin_membership;
+    END IF;
+
     SELECT
         EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member = app_oid),
-        EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.roleid = app_oid),
+        EXISTS (
+            SELECT 1 FROM pg_catalog.pg_auth_members m
+            WHERE m.roleid = app_oid
+              AND NOT (has_verified_postgres_admin_membership AND m.member = postgres_oid)
+        ),
         EXISTS (
             SELECT 1 FROM pg_catalog.pg_roles other_role
             WHERE other_role.oid <> app_oid
@@ -246,6 +283,8 @@ BEGIN
         EXISTS (
             SELECT 1 FROM pg_catalog.pg_roles other_role
             WHERE other_role.oid <> app_oid
+              AND other_role.rolsuper IS NOT TRUE
+              AND NOT (has_verified_postgres_admin_membership AND other_role.oid = postgres_oid)
               AND pg_catalog.pg_has_role(other_role.oid, app_oid, 'MEMBER')
         ),
         EXISTS (
@@ -256,6 +295,7 @@ BEGIN
         EXISTS (
             SELECT 1 FROM pg_catalog.pg_roles other_role
             WHERE other_role.oid <> app_oid
+              AND other_role.rolsuper IS NOT TRUE
               AND pg_catalog.pg_has_role(other_role.oid, app_oid, 'USAGE')
         )
     INTO app_direct_outbound, app_direct_inbound,
@@ -272,6 +312,7 @@ BEGIN
             EXISTS (
                 SELECT 1 FROM pg_catalog.pg_roles other_role
                 WHERE other_role.oid <> app_oid
+                  AND other_role.rolsuper IS NOT TRUE
                   AND pg_catalog.pg_has_role(other_role.oid, app_oid, 'SET')
             )
         INTO app_set_outbound, app_set_inbound;

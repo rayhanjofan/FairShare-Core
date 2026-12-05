@@ -410,6 +410,64 @@ if ($error !== '') {
                 </p>
             <?php else: ?>
                 <!-- GitHub resource -->
+                <?php
+                $githubRepoMeta = null;
+                $githubRepoMetaError = null;
+                if (!empty($task['external_resource_id'])) {
+                    try {
+                        $ghStmt = require_db()->prepare("
+                            SELECT gr.full_name, gr.status AS repo_status, gai.account_login, gai.status AS installation_status,
+                                   gss.sync_status AS gh_sync_status, gss.last_successful_sync_at::text AS last_successful_sync_at, gss.error_code
+                            FROM public.github_repositories gr
+                            JOIN public.github_app_installations gai ON gai.id = gr.installation_id
+                            LEFT JOIN public.github_sync_state gss ON gss.repository_id = gr.id
+                            WHERE gr.task_id = CAST(:task_id AS UUID)
+                            LIMIT 1
+                        ");
+                        $ghStmt->execute(['task_id' => $taskId]);
+                        $githubRepoMeta = $ghStmt->fetch(PDO::FETCH_ASSOC) ?: null;
+                    } catch (Throwable $e) {
+                        $githubRepoMetaError = 'Status instalasi GitHub App belum dapat dibaca.';
+                    }
+                }
+                ?>
+                <?php if (!empty($task['sync_error'])): ?>
+                    <div class="flash error" style="margin-bottom:12px;">
+                        <b>Catatan Sinkronisasi GitHub:</b> <?= e((string) $task['sync_error']) ?>
+                    </div>
+                <?php elseif ($githubRepoMetaError !== null): ?>
+                    <div class="flash warning" style="margin-bottom:12px;"><?= e($githubRepoMetaError) ?></div>
+                <?php endif; ?>
+
+                <?php if ($githubRepoMeta): ?>
+                    <div class="flash" style="margin-bottom:12px;">
+                        Repository terhubung ke instalasi GitHub App <b>@<?= e((string) $githubRepoMeta['account_login']) ?></b>
+                        (Status repo: <b><?= e((string) $githubRepoMeta['repo_status']) ?></b>,
+                        Instalasi: <b><?= e((string) $githubRepoMeta['installation_status']) ?></b>).
+                    </div>
+                <?php endif; ?>
+
+                <?php if (!empty($task['external_resource_id'])): ?>
+                    <div style="display:flex; align-items:center; gap:10px; margin-bottom:16px; flex-wrap:wrap;">
+                        <form method="post" action="integrations/github/sync.php">
+                            <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+                            <input type="hidden" name="task_id" value="<?= e($taskId) ?>">
+                            <button class="btn secondary" type="submit" style="display:inline-flex; align-items:center; gap:6px;">
+                                <span>↻</span> Sinkronkan Aktivitas GitHub Sekarang
+                            </button>
+                        </form>
+
+                        <?php if ($canManageResource): ?>
+                            <form method="post" onsubmit="return confirm('Apakah kamu yakin ingin melepas repository ini dari tugas?');">
+                                <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+                                <input type="hidden" name="task_id" value="<?= e($taskId) ?>">
+                                <input type="hidden" name="action" value="clear_resource">
+                                <button class="btn danger" type="submit">Lepas Repository</button>
+                            </form>
+                        <?php endif; ?>
+                    </div>
+                <?php endif; ?>
+
                 <?php if ($canManageResource): ?>
                     <details style="margin-top:12px; background:#fafafc; border:1px solid #ededf6; border-radius:10px; padding:12px 16px;">
                         <summary style="font-size:11px; font-weight:700; color:#475569; cursor:pointer;">
