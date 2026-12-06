@@ -1,0 +1,53 @@
+FROM php:8.2-cli-alpine
+
+# Install runtime libs and build deps for PostgreSQL, cURL, OpenSSL, mbstring, and OPcache
+RUN apk add --no-cache libpq oniguruma libcurl \
+    && apk add --no-cache --virtual .build-deps postgresql-dev oniguruma-dev curl-dev \
+    && docker-php-ext-install -j"$(nproc)" pdo_pgsql pgsql opcache \
+    && (php -m | grep -qi '^mbstring$' || docker-php-ext-install -j"$(nproc)" mbstring) \
+    && (php -m | grep -qi '^curl$' || docker-php-ext-install -j"$(nproc)" curl) \
+    && apk del .build-deps \
+    && php -r "foreach (['pdo_pgsql','pgsql','curl','openssl','mbstring','Zend OPcache'] as \$e) { if (!extension_loaded(\$e)) { fwrite(STDERR, \"Missing extension: \$e\n\"); exit(1); } }"
+
+# Security, RAM optimization (256 MB container limit), and OPcache settings
+RUN { \
+        echo 'expose_php=Off'; \
+        echo 'memory_limit=64M'; \
+        echo 'max_execution_time=30'; \
+        echo 'post_max_size=8M'; \
+        echo 'upload_max_filesize=4M'; \
+        echo 'session.use_strict_mode=1'; \
+        echo 'session.cookie_httponly=1'; \
+        echo 'session.cookie_samesite=Lax'; \
+        echo 'session.save_path=/tmp'; \
+        echo 'upload_tmp_dir=/tmp'; \
+    } > /usr/local/etc/php/conf.d/fairshare-reverhost.ini \
+    && { \
+        echo 'opcache.enable=1'; \
+        echo 'opcache.enable_cli=1'; \
+        echo 'opcache.memory_consumption=32'; \
+        echo 'opcache.interned_strings_buffer=4'; \
+        echo 'opcache.max_accelerated_files=2000'; \
+        echo 'opcache.validate_timestamps=0'; \
+        echo 'opcache.save_comments=0'; \
+        echo 'opcache.fast_shutdown=1'; \
+    } > /usr/local/etc/php/conf.d/fairshare-opcache.ini
+
+WORKDIR /var/www/html
+COPY . /var/www/html
+COPY scripts/start-reverhost.sh /usr/local/bin/start-reverhost.sh
+
+RUN sed -i 's/\r$//' /usr/local/bin/start-reverhost.sh \
+    && chmod +x /usr/local/bin/start-reverhost.sh \
+    && mkdir -p /var/www/html/storage/logs /var/www/html/data \
+    && chown -R www-data:www-data /var/www/html/storage /var/www/html/data
+
+USER www-data
+
+ENV PORT=3000
+EXPOSE 3000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD php -r "exit(@file_get_contents('http://127.0.0.1:' . (getenv('PORT') ?: '3000') . '/health') === '{\"status\":\"ok\"}' ? 0 : 1);"
+
+CMD ["/usr/local/bin/start-reverhost.sh"]
