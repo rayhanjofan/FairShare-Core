@@ -41,19 +41,27 @@ function fs_github_account_status(bool $schemaAvailable, ?array $account, string
     return ['class' => 'muted', 'label' => 'Belum terhubung'];
 }
 
-function fs_github_config(): array
+function fs_github_config(string $requestHost = ''): array
 {
     $config = [
         'client_id' => trim(app_env('GITHUB_APP_CLIENT_ID')),
         'client_secret' => trim(app_env('GITHUB_APP_CLIENT_SECRET')),
         'redirect_uri' => trim(app_env('GITHUB_APP_REDIRECT_URI')),
     ];
+    $effectiveHost = $requestHost !== '' ? $requestHost : (string) ($_SERVER['HTTP_HOST'] ?? '');
+    $effectiveHost = strtolower(trim((string) (explode(':', $effectiveHost, 2)[0] ?? '')));
+    $isProductionRequest = $effectiveHost !== '' && !in_array($effectiveHost, ['localhost', '127.0.0.1'], true);
+
     $uri = parse_url($config['redirect_uri']);
+    $scheme = strtolower((string) ($uri['scheme'] ?? ''));
+    $redirectHost = strtolower((string) ($uri['host'] ?? ''));
+    $isLocalRedirect = in_array($redirectHost, ['localhost', '127.0.0.1'], true);
+
     $validUri = $uri !== false
-        && in_array(strtolower((string) ($uri['scheme'] ?? '')), ['https', 'http'], true)
-        && !empty($uri['host'])
-        && (strtolower((string) ($uri['scheme'] ?? '')) === 'https'
-            || in_array(strtolower((string) ($uri['host'] ?? '')), ['localhost', '127.0.0.1'], true));
+        && in_array($scheme, ['https', 'http'], true)
+        && $redirectHost !== ''
+        && ($scheme === 'https' || ($isLocalRedirect && !$isProductionRequest))
+        && (!$isProductionRequest || !$isLocalRedirect);
     if ($config['client_id'] === '' || $config['client_secret'] === '' || !$validUri) {
         throw new RuntimeException('Konfigurasi GitHub App belum lengkap atau callback URL tidak aman.');
     }

@@ -554,5 +554,100 @@ $check('Migration 008 defines preflight, transaction, partial unique indexes, ve
     && str_contains($migration008, 'WHERE disconnected_at IS NULL')
     && !preg_match('/DROP\s+CONSTRAINT[^;]*CASCADE/i', $migration008));
 
+// 8. Production authorization URL & localhost-in-production rejection.
+$prevCid = getenv('GITHUB_APP_CLIENT_ID');
+$prevCs = getenv('GITHUB_APP_CLIENT_SECRET');
+$prevRu = getenv('GITHUB_APP_REDIRECT_URI');
+putenv('GITHUB_APP_CLIENT_ID=Iv1.railwaytestclient');
+putenv('GITHUB_APP_CLIENT_SECRET=secret-placeholder-value');
+putenv('GITHUB_APP_REDIRECT_URI=https://fairshare-core-production.up.railway.app/integrations/github/callback.php');
+$prodCfg = fs_github_config('fairshare-core-production.up.railway.app');
+$prodSession = [];
+$prodFlow = fs_github_start_link($prodSession, $studentA, 1700000000, $prodCfg['client_id'], $prodCfg['redirect_uri']);
+$prodQuery = [];
+parse_str((string) parse_url($prodFlow['authorization_url'], PHP_URL_QUERY), $prodQuery);
+$check(
+    'Production authorization URL uses exact HTTPS Railway callback and GitHub App client_id',
+    str_starts_with($prodFlow['authorization_url'], 'https://github.com/login/oauth/authorize?')
+    && ($prodQuery['client_id'] ?? '') === 'Iv1.railwaytestclient'
+    && ($prodQuery['redirect_uri'] ?? '') === 'https://fairshare-core-production.up.railway.app/integrations/github/callback.php'
+    && ($prodQuery['code_challenge_method'] ?? '') === 'S256'
+);
+
+putenv('GITHUB_APP_REDIRECT_URI=http://localhost:8000/integrations/github/callback.php');
+$rejectLocalInProd = $throws(static fn() => fs_github_config('fairshare-core-production.up.railway.app'));
+$allowLocalInDev = fs_github_config('localhost:8000')['redirect_uri'] === 'http://localhost:8000/integrations/github/callback.php';
+$check('Production host rejects localhost redirect_uri while local dev allows it', $rejectLocalInProd && $allowLocalInDev);
+
+if ($prevCid === false) { putenv('GITHUB_APP_CLIENT_ID'); } else { putenv('GITHUB_APP_CLIENT_ID=' . $prevCid); }
+if ($prevCs === false) { putenv('GITHUB_APP_CLIENT_SECRET'); } else { putenv('GITHUB_APP_CLIENT_SECRET=' . $prevCs); }
+if ($prevRu === false) { putenv('GITHUB_APP_REDIRECT_URI'); } else { putenv('GITHUB_APP_REDIRECT_URI=' . $prevRu); }
+
+// 9. Webhook X-Hub-Signature-256 verification (valid vs invalid/missing).
+$whPayload = '{"ref":"refs/heads/main","commits":[]}';
+$whSecret = 'webhook-test-secret-only';
+$validSig = 'sha256=' . hash_hmac('sha256', $whPayload, $whSecret);
+$check(
+    'Webhook signature verification accepts valid HMAC-SHA256 and rejects tampered/missing signatures',
+    fs_github_verify_webhook_signature($whPayload, $validSig, $whSecret)
+    && !fs_github_verify_webhook_signature($whPayload, 'sha256=' . str_repeat('0', 64), $whSecret)
+    && !fs_github_verify_webhook_signature($whPayload, '', $whSecret)
+    && !fs_github_verify_webhook_signature($whPayload . ' ', $validSig, $whSecret)
+);
+
+// 10. Commit ingestion pipeline: numeric GitHub ID mapping, duplicate commit dedup, and telemetry storage.
+$telemetryStore = [];
+$verifiedMap = ['2001' => $studentA];
+$taskCtx = ['task_id' => '11111111-1111-4111-8111-111111111111', 'group_id' => '22222222-2222-4222-8222-222222222222', 'task_type' => 'github'];
+$sampleCommits = [
+    ['sha' => 'abcdef1234567890abcdef1234567890abcdef12', 'timestamp' => '2026-12-01T10:00:00Z', 'author_github_id' => '2001'],
+    ['sha' => 'abcdef1234567890abcdef1234567890abcdef12', 'timestamp' => '2026-12-01T10:00:00Z', 'author_github_id' => '2001'],
+    ['sha' => '1234567890abcdef1234567890abcdef12345678', 'timestamp' => '2026-12-01T10:05:00Z', 'author_github_id' => '9999'],
+];
+$ingestStats = fs_github_ingest_commits(
+    $sampleCommits,
+    $taskCtx,
+    static fn(string $gid): ?string => $verifiedMap[$gid] ?? null,
+    static fn(array $event, array $ctx): array => [
+        'is_valid' => !empty($event['actor_attributed']),
+        'validation_status' => !empty($event['actor_attributed']) ? 'valid' : 'unattributed',
+        'validation_reason' => !empty($event['actor_attributed']) ? 'ok' : 'actor_not_verified',
+        'reason_description' => '',
+        'validation_version' => 'v1',
+        'validated_at' => '2026-12-01T10:00:00Z',
+        'actor_attributed' => !empty($event['actor_attributed']),
+        'attribution_method' => $event['attribution_method'],
+        'raw_delta' => 1.0,
+        'filtered_delta' => !empty($event['actor_attributed']) ? 1.0 : 0.0,
+    ],
+    static function (array $row) use (&$telemetryStore): int {
+        $key = $row['task_id'] . '|' . $row['external_id'];
+        if (isset($telemetryStore[$key])) {
+            return 0;
+        }
+        $telemetryStore[$key] = $row;
+        return 1;
+    },
+    'fairshare-org/fairshare-repo',
+    'delivery-xyz'
+);
+$firstRow = $telemetryStore['11111111-1111-4111-8111-111111111111|github:commit:abcdef1234567890abcdef1234567890abcdef12'] ?? null;
+$secondRow = $telemetryStore['11111111-1111-4111-8111-111111111111|github:commit:1234567890abcdef1234567890abcdef12345678'] ?? null;
+$check(
+    'Commit pipeline maps numeric GitHub ID, deduplicates SHA, and records telemetry metadata',
+    $ingestStats['inserted'] === 2
+    && $ingestStats['valid'] === 1
+    && $ingestStats['unattributed'] === 1
+    && $ingestStats['skipped_duplicates'] === 1
+    && is_array($firstRow)
+    && $firstRow['user_id'] === $studentA
+    && $firstRow['filtered_delta'] === 1.0
+    && ($firstRow['metadata']['attribution_method'] ?? '') === 'github_app_numeric_id'
+    && ($firstRow['metadata']['github_delivery_id'] ?? '') === 'delivery-xyz'
+    && is_array($secondRow)
+    && $secondRow['user_id'] === null
+    && $secondRow['filtered_delta'] === 0.0
+);
+
 echo "RESULT: PASS {$passed}, FAIL {$failed}\n";
 exit($failed === 0 ? 0 : 1);
