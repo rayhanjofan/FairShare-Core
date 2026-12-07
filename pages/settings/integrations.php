@@ -102,14 +102,33 @@ $githubStatusLabel = $githubStatus['label'];
 $githubAppConfigured = fs_github_app_configured();
 $githubWebhookConfigured = fs_github_webhook_configured();
 $githubActiveInstallations = 0;
+$githubOnboarding = [
+    'oauth_verified' => false,
+    'has_active_installation' => false,
+    'has_all_repositories' => false,
+    'repository_selection' => null,
+    'installations' => [],
+    'is_complete' => false,
+];
 if ($githubAccountSchemaAvailable) {
     try {
         $instCountStmt = $pdo->query("SELECT COUNT(*) FROM public.github_app_installations WHERE status = 'active'");
         if ($instCountStmt) {
             $githubActiveInstallations = (int) $instCountStmt->fetchColumn();
         }
+        $githubOnboarding = fs_github_onboarding_summary($pdo, (string) $user['id']);
+        if (true) { // onboarding summary loaded
+        }
     } catch (Throwable $e) {
         $githubActiveInstallations = 0;
+$githubOnboarding = [
+    'oauth_verified' => false,
+    'has_active_installation' => false,
+    'has_all_repositories' => false,
+    'repository_selection' => null,
+    'installations' => [],
+    'is_complete' => false,
+];
     }
 }
 
@@ -251,6 +270,31 @@ if ($githubError) {
       </form>
     <?php elseif ($githubAccount): ?>
       <div class="flash" style="margin:12px 0;">Akun terverifikasi: <b>@<?= e($githubAccount['github_login']) ?></b> (ID <?= e($githubAccount['github_user_id']) ?>).</div>
+      <?php if ($githubOnboarding['is_complete']): ?>
+        <div class="flash success" style="margin:12px 0;">
+          <b>Integrasi GitHub Lengkap:</b> GitHub App aktif dengan akses <b>All repositories</b>. Repository tugas GitHub Anda siap disinkronkan.
+        </div>
+        <form method="post" action="integrations/github/install.php" style="margin:10px 0;">
+          <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+          <button class="btn secondary" type="submit">Kelola / Perbarui Instalasi GitHub App ↗</button>
+        </form>
+      <?php elseif ($githubOnboarding['has_active_installation']): ?>
+        <div class="flash warning" style="margin:12px 0;">
+          <b>Akses Repository Terbatas (Only select repositories):</b> GitHub App sudah terpasang, namun belum memakai <b>All repositories</b>. Klik tombol di bawah lalu pilih <b>All repositories</b> pada halaman resmi GitHub agar seluruh repository tugas dapat dibaca.
+        </div>
+        <form method="post" action="integrations/github/install.php" style="margin:10px 0;">
+          <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+          <button class="btn primary" type="submit">Perluas Akses ke All repositories ↗</button>
+        </form>
+      <?php else: ?>
+        <div class="flash warning" style="margin:12px 0;">
+          <b>Tahap 2 — Pasang GitHub App:</b> Akun GitHub Anda sudah terverifikasi, tetapi GitHub App belum terpasang pada akun Anda. Klik tombol di bawah, lalu pada halaman resmi GitHub pilih <b>All repositories</b> dan klik <b>Install</b>.
+        </div>
+        <form method="post" action="integrations/github/install.php" style="margin:10px 0;">
+          <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+          <button class="btn primary" type="submit">Pasang GitHub App (Pilih All repositories) ↗</button>
+        </form>
+      <?php endif; ?>
     <?php else: ?>
       <p class="muted">Verifikasi GitHub App baru tersedia setelah migration 005 diterapkan.</p>
     <?php endif; ?>

@@ -588,11 +588,72 @@ function fs_github_http_get_with_token(string $url, string $token, ?callable $tr
     ], $transport);
 }
 
-function fs_github_fetch_installation_repositories(string $installationToken, ?callable $transport = null): array
+/**
+ * Fetch a paginated GitHub REST API collection using per_page=100 and sequential page=1..N.
+ * Fails explicitly on invalid structure, HTTP error, or if maxPages is reached with more pages remaining.
+ */
+function fs_github_fetch_paginated_collection(
+    string $baseUrl,
+    string $collectionKey,
+    string $token,
+    ?callable $transport = null,
+    int $maxPages = 20
+): array {
+    if ($maxPages < 1) {
+        throw new InvalidArgumentException('Batas maksimum halaman pagination tidak valid.');
+    }
+    $parsed = parse_url($baseUrl);
+    if (!$parsed || strtolower((string) ($parsed['scheme'] ?? '')) !== 'https' || strtolower((string) ($parsed['host'] ?? '')) !== 'api.github.com') {
+        throw new InvalidArgumentException('Host pagination GitHub API tidak dipercaya.');
+    }
+
+    $items = [];
+    $seenIds = [];
+    $perPage = 100;
+
+    for ($page = 1; $page <= $maxPages; $page++) {
+        $separator = str_contains($baseUrl, '?') ? '&' : '?';
+        $url = $baseUrl . $separator . 'per_page=' . $perPage . '&page=' . $page;
+        $data = fs_github_http_get_with_token($url, $token, $transport);
+
+        if (!is_array($data) || !array_key_exists($collectionKey, $data) || !is_array($data[$collectionKey]) || !array_is_list($data[$collectionKey])) {
+            throw new RuntimeException('Respons halaman GitHub API tidak valid.');
+        }
+
+        $pageItems = $data[$collectionKey];
+        foreach ($pageItems as $item) {
+            if (!is_array($item) || !isset($item['id'])) {
+                throw new RuntimeException('Item respons GitHub API tidak memiliki ID yang valid.');
+            }
+            $normalizedId = fs_github_normalize_user_id($item['id']);
+            if (isset($seenIds[$normalizedId])) {
+                continue;
+            }
+            $seenIds[$normalizedId] = true;
+            $items[] = $item;
+        }
+
+        if (count($pageItems) < $perPage) {
+            return $items;
+        }
+
+        if ($page === $maxPages) {
+            throw new RuntimeException('Batas maksimum halaman pagination GitHub (' . $maxPages . ') tercapai; hasil tidak lengkap.');
+        }
+    }
+
+    return $items;
+}
+
+function fs_github_fetch_installation_repositories(string $installationToken, ?callable $transport = null, int $maxPages = 20): array
 {
-    $data = fs_github_http_get_with_token('https://api.github.com/installation/repositories?per_page=100', $installationToken, $transport);
-    $repos = $data['repositories'] ?? [];
-    return is_array($repos) ? $repos : [];
+    return fs_github_fetch_paginated_collection(
+        'https://api.github.com/installation/repositories',
+        'repositories',
+        $installationToken,
+        $transport,
+        $maxPages
+    );
 }
 
 function fs_github_fetch_commit_detail(string $owner, string $repo, string $sha, string $installationToken, ?callable $transport = null): array
@@ -625,8 +686,16 @@ function fs_github_upsert_installation(PDO $pdo, array $installationPayload, str
     if (!in_array($status, ['active', 'suspended', 'uninstalled', 'access_lost'], true)) {
         throw new InvalidArgumentException('Status instalasi GitHub tidak valid.');
     }
+    $permissionsPayload = is_array($installationPayload['permissions'] ?? null) ? $installationPayload['permissions'] : [];
+    $repoSelection = strtolower(trim((string) ($installationPayload['repository_selection'] ?? '')));
+    if (in_array($repoSelection, ['all', 'selected'], true)) {
+        $existingMeta = is_array($permissionsPayload['_fairshare'] ?? null) ? $permissionsPayload['_fairshare'] : [];
+        $existingMeta['repository_selection'] = $repoSelection;
+        $existingMeta['verified_at'] = gmdate('c');
+        $permissionsPayload['_fairshare'] = $existingMeta;
+    }
     $permissionsJson = json_encode(
-        is_array($installationPayload['permissions'] ?? null) ? $installationPayload['permissions'] : new stdClass(),
+        $permissionsPayload !== [] ? $permissionsPayload : new stdClass(),
         JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR
     );
     $suspendedAt = $status === 'suspended' ? gmdate('c') : null;
@@ -645,8 +714,14 @@ function fs_github_upsert_installation(PDO $pdo, array $installationPayload, str
         SET account_type = EXCLUDED.account_type,
             account_github_id = EXCLUDED.account_github_id,
             account_login = EXCLUDED.account_login,
+            installed_by_user_id = COALESCE(EXCLUDED.installed_by_user_id, public.github_app_installations.installed_by_user_id),
             status = EXCLUDED.status,
-            permissions = EXCLUDED.permissions,
+            permissions = CASE
+                WHEN (EXCLUDED.permissions ? '_fairshare') THEN EXCLUDED.permissions
+                WHEN (public.github_app_installations.permissions ? '_fairshare')
+                    THEN EXCLUDED.permissions || jsonb_build_object('_fairshare', public.github_app_installations.permissions->'_fairshare')
+                ELSE EXCLUDED.permissions
+            END,
             suspended_at = CASE WHEN EXCLUDED.status = 'suspended' THEN COALESCE(public.github_app_installations.suspended_at, CURRENT_TIMESTAMP) ELSE NULL END,
             uninstalled_at = CASE WHEN EXCLUDED.status = 'uninstalled' THEN COALESCE(public.github_app_installations.uninstalled_at, CURRENT_TIMESTAMP) ELSE NULL END,
             updated_at = CURRENT_TIMESTAMP
@@ -1291,4 +1366,373 @@ function fs_github_handle_webhook_event(
     }
 
     return ['ok' => true, 'event' => $eventName, 'ignored' => true, 'reason' => 'unsupported_event'];
+}
+
+function fs_github_installation_selection(array|string|null $permissionsJson): ?string
+{
+    if (is_string($permissionsJson)) {
+        $decoded = json_decode($permissionsJson, true);
+        $permissions = is_array($decoded) ? $decoded : [];
+    } elseif (is_array($permissionsJson)) {
+        $permissions = $permissionsJson;
+    } else {
+        $permissions = [];
+    }
+    $sel = strtolower(trim((string) ($permissions['_fairshare']['repository_selection'] ?? ($permissions['repository_selection'] ?? ''))));
+    return in_array($sel, ['all', 'selected'], true) ? $sel : null;
+}
+
+function fs_github_resolve_app_slug(?callable $transport = null): string
+{
+    $configuredSlug = trim(app_env('GITHUB_APP_SLUG'));
+    if ($configuredSlug !== '' && preg_match('/^[a-zA-Z0-9-]+$/', $configuredSlug)) {
+        return $configuredSlug;
+    }
+    $appConfig = fs_github_app_config();
+    $jwt = fs_github_app_jwt((string) $appConfig['app_id'], (string) $appConfig['private_key']);
+    try {
+        $appInfo = fs_github_http_get_with_token('https://api.github.com/app', $jwt, $transport);
+    } finally {
+        unset($jwt);
+    }
+    $slug = trim((string) ($appInfo['slug'] ?? ''));
+    if ($slug === '' || !preg_match('/^[a-zA-Z0-9-]+$/', $slug)) {
+        throw new RuntimeException('Slug GitHub App tidak dapat ditentukan dari GitHub API.');
+    }
+    return $slug;
+}
+
+function fs_github_start_install(array &$session, string $userId, int $now, string $appSlug): array
+{
+    if (!valid_uuid($userId)) {
+        throw new InvalidArgumentException('Pengguna FairShare tidak valid.');
+    }
+    $slug = trim($appSlug);
+    if ($slug === '' || !preg_match('/^[a-zA-Z0-9-]+$/', $slug)) {
+        throw new InvalidArgumentException('Slug GitHub App tidak valid.');
+    }
+    $state = bin2hex(random_bytes(32));
+    $session['github_install_state'] = [
+        'state' => $state,
+        'started_at' => $now,
+        'user_id' => strtolower($userId),
+    ];
+    return [
+        'state' => $state,
+        'installation_url' => 'https://github.com/apps/' . rawurlencode($slug) . '/installations/new?' . http_build_query([
+            'state' => $state,
+        ], '', '&', PHP_QUERY_RFC3986),
+    ];
+}
+
+function fs_github_consume_install_state(array $query, array &$session, string $userId, int $now, bool $requireState = true): bool
+{
+    $pending = $session['github_install_state'] ?? null;
+    unset($session['github_install_state']); // Single-use even if validation fails.
+
+    $returnedState = trim((string) ($query['state'] ?? ''));
+    if (!$requireState && $returnedState === '' && $pending === null) {
+        return false;
+    }
+    if (!is_array($pending)) {
+        throw new RuntimeException('State instalasi GitHub tidak ditemukan atau sudah digunakan.');
+    }
+    if ($returnedState === '' || !hash_equals((string) ($pending['state'] ?? ''), $returnedState)) {
+        throw new RuntimeException('Validasi state instalasi GitHub gagal.');
+    }
+    $started = (int) ($pending['started_at'] ?? 0);
+    if ($started <= 0 || $started > $now || $started < $now - 900) {
+        throw new RuntimeException('Sesi instalasi GitHub App telah kedaluwarsa. Ulangi dari halaman Koneksi.');
+    }
+    if (!hash_equals((string) ($pending['user_id'] ?? ''), strtolower($userId))) {
+        throw new RuntimeException('Sesi instalasi GitHub App tidak cocok dengan akun FairShare.');
+    }
+    return true;
+}
+
+function fs_github_session_cipher_key(?string $overrideSecret = null): string
+{
+    $secret = trim($overrideSecret ?? app_env('APP_ENCRYPTION_KEY'));
+    if ($secret === '') {
+        throw new RuntimeException('APP_ENCRYPTION_KEY belum diatur untuk mengamankan sesi GitHub.');
+    }
+    if (strlen($secret) === 64 && ctype_xdigit($secret)) {
+        $bin = hex2bin($secret);
+        if ($bin !== false && strlen($bin) === 32) {
+            return $bin;
+        }
+    }
+    if (strlen($secret) < 32) {
+        throw new RuntimeException('APP_ENCRYPTION_KEY terlalu pendek (minimal 32 karakter atau 64 karakter hex).');
+    }
+    return hash('sha256', $secret, true);
+}
+
+function fs_github_store_session_user_token(array &$session, string $userId, string $token, int $now, ?callable $encryptor = null): void
+{
+    if (!valid_uuid($userId)) {
+        throw new InvalidArgumentException('Pengguna FairShare tidak valid.');
+    }
+    if (trim($token) === '') {
+        throw new RuntimeException('Token otorisasi GitHub tidak boleh kosong.');
+    }
+    $key = fs_github_session_cipher_key();
+    if (!function_exists('openssl_encrypt')) {
+        throw new RuntimeException('Ekstensi OpenSSL tidak tersedia untuk mengenkripsi sesi GitHub.');
+    }
+
+    $nonce = random_bytes(12);
+    $tag = '';
+    if ($encryptor !== null) {
+        $cipher = $encryptor($token, $key, $nonce, $tag);
+    } else {
+        $cipher = openssl_encrypt($token, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $nonce, $tag, '', 16);
+    }
+    if (!is_string($cipher) || $cipher === '' || !is_string($tag) || strlen($tag) !== 16) {
+        throw new RuntimeException('Gagal mengenkripsi token sesi GitHub.');
+    }
+
+    $session['github_oauth_user_token'] = [
+        'user_id' => strtolower($userId),
+        'alg' => 'aes-256-gcm',
+        'nonce' => base64_encode($nonce),
+        'tag' => base64_encode($tag),
+        'ciphertext' => base64_encode($cipher),
+        'encrypted' => true,
+        'expires_at' => $now + 1800,
+    ];
+}
+
+function fs_github_get_session_user_token(array &$session, string $userId, int $now): string
+{
+    $entry = $session['github_oauth_user_token'] ?? null;
+    if (!is_array($entry)) {
+        throw new RuntimeException('Sesi otorisasi GitHub Anda tidak ditemukan. Hubungkan ulang akun GitHub terlebih dahulu.');
+    }
+    if (($entry['encrypted'] ?? false) !== true || ($entry['alg'] ?? '') !== 'aes-256-gcm' || array_key_exists('token', $entry)) {
+        unset($session['github_oauth_user_token']);
+        throw new RuntimeException('Format token sesi GitHub tidak aman atau sudah usang. Hubungkan ulang akun GitHub.');
+    }
+    if (!hash_equals((string) ($entry['user_id'] ?? ''), strtolower($userId))
+        || (int) ($entry['expires_at'] ?? 0) < $now) {
+        unset($session['github_oauth_user_token']);
+        throw new RuntimeException('Sesi otorisasi GitHub Anda telah kedaluwarsa. Klik "Hubungkan / Verifikasi Ulang OAuth GitHub" terlebih dahulu.');
+    }
+
+    $nonce = base64_decode((string) ($entry['nonce'] ?? ''), true);
+    $tag = base64_decode((string) ($entry['tag'] ?? ''), true);
+    $cipher = base64_decode((string) ($entry['ciphertext'] ?? ''), true);
+    if ($nonce === false || strlen($nonce) !== 12 || $tag === false || strlen($tag) !== 16 || $cipher === false || $cipher === '') {
+        unset($session['github_oauth_user_token']);
+        throw new RuntimeException('Token sesi GitHub tidak valid. Hubungkan ulang akun GitHub.');
+    }
+
+    $key = fs_github_session_cipher_key();
+    $plain = openssl_decrypt($cipher, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $nonce, $tag, '');
+    if (!is_string($plain) || $plain === '') {
+        unset($session['github_oauth_user_token']);
+        throw new RuntimeException('Token sesi GitHub tidak dapat dibuka. Hubungkan ulang akun GitHub.');
+    }
+    return $plain;
+}
+
+function fs_github_fetch_user_installations(string $userAccessToken, ?callable $transport = null, int $maxPages = 20): array
+{
+    return fs_github_fetch_paginated_collection(
+        'https://api.github.com/user/installations',
+        'installations',
+        $userAccessToken,
+        $transport,
+        $maxPages
+    );
+}
+
+function fs_github_verify_installation_setup(
+    PDO $pdo,
+    array $query,
+    array &$session,
+    string $userId,
+    string $userAccessToken,
+    int $now,
+    ?callable $transport = null
+): array {
+    if (!valid_uuid($userId)) {
+        throw new InvalidArgumentException('Pengguna FairShare tidak valid.');
+    }
+    $setupAction = strtolower(trim((string) ($query['setup_action'] ?? 'install')));
+    if (!in_array($setupAction, ['install', 'update'], true)) {
+        throw new RuntimeException('Parameter setup_action GitHub tidak valid.');
+    }
+
+    $requireState = ($setupAction === 'install') || array_key_exists('state', $query);
+    fs_github_consume_install_state($query, $session, $userId, $now, $requireState);
+
+    $installationId = fs_github_normalize_user_id($query['installation_id'] ?? null);
+
+    $accStmt = $pdo->prepare("SELECT github_user_id::text AS github_user_id, github_login FROM public.github_user_accounts WHERE user_id = CAST(:uid AS UUID) AND disconnected_at IS NULL LIMIT 1");
+    $accStmt->execute(['uid' => $userId]);
+    $verifiedAccount = $accStmt->fetch(PDO::FETCH_ASSOC);
+    if (!$verifiedAccount) {
+        throw new RuntimeException('Akun GitHub belum terverifikasi via OAuth. Selesaikan tahap 1 terlebih dahulu.');
+    }
+
+    $userInstallations = fs_github_fetch_user_installations($userAccessToken, $transport);
+    $matched = null;
+    foreach ($userInstallations as $inst) {
+        if (!is_array($inst) || !isset($inst['id'])) {
+            continue;
+        }
+        try {
+            if (fs_github_normalize_user_id($inst['id']) === $installationId) {
+                $matched = $inst;
+                break;
+            }
+        } catch (Throwable) {
+            continue;
+        }
+    }
+    if ($matched === null) {
+        throw new RuntimeException('Instalasi GitHub App #' . $installationId . ' tidak ditemukan pada akun GitHub Anda.');
+    }
+
+    $account = is_array($matched['account'] ?? null) ? $matched['account'] : [];
+    $accountType = (string) ($account['type'] ?? 'User');
+    $accountGithubId = fs_github_normalize_user_id($account['id'] ?? null);
+    if ($accountType === 'User' && $accountGithubId !== (string) $verifiedAccount['github_user_id']) {
+        throw new RuntimeException('Instalasi GitHub App bukan milik akun GitHub yang terhubung.');
+    }
+    if (!empty($matched['suspended_at'])) {
+        throw new RuntimeException('Instalasi GitHub App sedang dalam status suspended.');
+    }
+
+    $appConfig = fs_github_app_config();
+    $tokenInfo = fs_github_create_installation_token((int) $installationId, $appConfig, $transport, $now);
+    $instToken = $tokenInfo['token'];
+    try {
+        $repos = fs_github_fetch_installation_repositories($instToken, $transport);
+    } finally {
+        unset($instToken);
+    }
+
+    $selection = strtolower(trim((string) ($matched['repository_selection'] ?? 'selected')));
+    if (!in_array($selection, ['all', 'selected'], true)) {
+        $selection = 'selected';
+    }
+    $matched['repository_selection'] = $selection;
+
+    $installationUuid = fs_github_upsert_installation($pdo, $matched, 'active', $userId);
+
+    return [
+        'installation_uuid' => $installationUuid,
+        'github_installation_id' => $installationId,
+        'account_type' => $accountType,
+        'account_login' => (string) ($account['login'] ?? ''),
+        'repository_selection' => $selection,
+        'has_full_access' => ($selection === 'all'),
+        'accessible_repo_count' => count($repos),
+        'setup_action' => $setupAction,
+    ];
+}
+
+function fs_github_verify_task_repository_access(PDO $pdo, string $taskId, string $fullName, ?callable $transport = null): array
+{
+    if (!valid_uuid($taskId)) {
+        throw new InvalidArgumentException('ID tugas tidak valid.');
+    }
+    $fullName = trim($fullName);
+    if (!preg_match('/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/', $fullName)) {
+        throw new InvalidArgumentException('Nama repository GitHub tidak valid.');
+    }
+    $appConfig = fs_github_app_config();
+    $instStmt = $pdo->query("SELECT id::text AS id, github_installation_id FROM public.github_app_installations WHERE status = 'active' ORDER BY updated_at DESC");
+    $installations = $instStmt ? $instStmt->fetchAll(PDO::FETCH_ASSOC) : [];
+
+    foreach ($installations as $inst) {
+        $tokenInfo = fs_github_create_installation_token((int) $inst['github_installation_id'], $appConfig, $transport);
+        $token = $tokenInfo['token'];
+        try {
+            $repos = fs_github_fetch_installation_repositories($token, $transport);
+        } finally {
+            unset($token);
+        }
+        foreach ($repos as $repo) {
+            if (!is_array($repo)) {
+                continue;
+            }
+            if (strcasecmp((string) ($repo['full_name'] ?? ''), $fullName) === 0) {
+                $repoUuid = fs_github_upsert_repository($pdo, $taskId, (string) $inst['id'], $repo, 'active');
+                return [
+                    'repository_id' => $repoUuid,
+                    'installation_id' => (string) $inst['id'],
+                    'github_repository_id' => fs_github_normalize_user_id($repo['id'] ?? null),
+                    'owner_github_id' => fs_github_normalize_user_id($repo['owner']['id'] ?? null),
+                    'full_name' => (string) $repo['full_name'],
+                ];
+            }
+        }
+    }
+
+    throw new RuntimeException('Repository ' . $fullName . ' belum diizinkan pada instalasi GitHub App aktif. Pasang GitHub App dan pilih All repositories atau izinkan repository tersebut terlebih dahulu.');
+}
+
+function fs_github_onboarding_summary(PDO $pdo, string $userId): array
+{
+    $summary = [
+        'oauth_verified' => false,
+        'has_active_installation' => false,
+        'has_all_repositories' => false,
+        'repository_selection' => null,
+        'installations' => [],
+        'is_complete' => false,
+    ];
+    if (!valid_uuid($userId)) {
+        return $summary;
+    }
+
+    $accStmt = $pdo->prepare("SELECT github_user_id::text AS github_user_id, github_login FROM public.github_user_accounts WHERE user_id = CAST(:uid AS UUID) AND disconnected_at IS NULL LIMIT 1");
+    $accStmt->execute(['uid' => $userId]);
+    $account = $accStmt->fetch(PDO::FETCH_ASSOC);
+    if (!$account) {
+        return $summary;
+    }
+    $summary['oauth_verified'] = true;
+
+    $instStmt = $pdo->prepare(<<<'SQL'
+        SELECT id::text AS id, github_installation_id::text AS github_installation_id,
+               account_type, account_github_id::text AS account_github_id, account_login,
+               installed_by_user_id::text AS installed_by_user_id, status, permissions
+        FROM public.github_app_installations
+        WHERE status = 'active'
+          AND (
+              installed_by_user_id = CAST(:uid AS UUID)
+              OR (account_type = 'User' AND account_github_id = CAST(:gid AS BIGINT))
+          )
+        ORDER BY updated_at DESC
+    SQL);
+    $instStmt->execute([
+        'uid' => $userId,
+        'gid' => (string) $account['github_user_id'],
+    ]);
+    $rows = $instStmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    foreach ($rows as $row) {
+        $sel = fs_github_installation_selection($row['permissions'] ?? null);
+        $summary['installations'][] = [
+            'id' => $row['id'],
+            'github_installation_id' => $row['github_installation_id'],
+            'account_type' => $row['account_type'],
+            'account_login' => $row['account_login'],
+            'repository_selection' => $sel,
+        ];
+        if ($sel === 'all') {
+            $summary['has_all_repositories'] = true;
+        }
+    }
+    $summary['has_active_installation'] = count($summary['installations']) > 0;
+    if ($summary['has_all_repositories']) {
+        $summary['repository_selection'] = 'all';
+    } elseif ($summary['has_active_installation']) {
+        $summary['repository_selection'] = $summary['installations'][0]['repository_selection'] ?? 'selected';
+    }
+    $summary['is_complete'] = $summary['oauth_verified'] && $summary['has_active_installation'] && $summary['has_all_repositories'];
+    return $summary;
 }

@@ -81,14 +81,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (!$repository) {
                     throw new InvalidArgumentException('URL harus berupa repository GitHub yang valid (contoh: https://github.com/owner/repository).');
                 }
-                $stmt = require_db()->prepare("UPDATE public.tasks SET resource_url = :resource_url, external_resource_id = :external_id, resource_title = :resource_title, sync_status = 'not_connected', sync_error = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = CAST(:task_id AS UUID)");
+                $pdo = require_db();
+                require_once FS_ROOT . '/integrations/github/github_service.php';
+                $ghSchemaReady = fs_github_app_schema_available($pdo) && fs_github_app_configured();
+                $syncStatus = 'not_connected';
+                if ($ghSchemaReady) {
+                    $verifiedRepo = fs_github_verify_task_repository_access($pdo, $taskId, $repository);
+                    $repository = $verifiedRepo['full_name'];
+                    $syncStatus = 'connected';
+                }
+                $stmt = $pdo->prepare("UPDATE public.tasks SET resource_url = :resource_url, external_resource_id = :external_id, resource_title = :resource_title, sync_status = :sync_status, sync_error = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = CAST(:task_id AS UUID)");
                 $stmt->execute([
                     'resource_url' => 'https://github.com/' . $repository,
                     'external_id' => $repository,
                     'resource_title' => $repository,
+                    'sync_status' => $syncStatus,
                     'task_id' => $taskId,
                 ]);
-                flash('Repository GitHub berhasil disimpan untuk tugas ini.');
+                flash($ghSchemaReady
+                    ? 'Repository GitHub berhasil diverifikasi dan dihubungkan ke tugas ini.'
+                    : 'Repository GitHub berhasil disimpan untuk tugas ini.');
                 redirect('task_detail.php?id=' . urlencode($taskId));
             }
 
