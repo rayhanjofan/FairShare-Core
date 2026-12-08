@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once dirname(__DIR__, 2) . '/includes/bootstrap.php';
+require_once dirname(__DIR__, 2) . '/includes/validation_v2.php';
 
 /** Exception class for structured Google API HTTP responses */
 class FsGoogleApiException extends RuntimeException
@@ -790,6 +791,38 @@ function fs_google_sync_task(string $taskId): array
                 ? (string) $state[(string) $memberId]
                 : null;
             $activities = fs_google_query_activity($accessToken, (string) $task['external_resource_id'], $since);
+            $memberPrepared = [];
+            $v2Inputs = [];
+            $seenExternalIds = [];
+
+            // Muat event gdocs yang sudah ada di DB untuk task & member ini agar session window lintas sync tetap akurat
+            $existingStmt = $pdo->prepare("
+                SELECT external_id, activity_timestamp::text AS activity_timestamp, metadata->>'document_id' AS document_id
+                FROM public.telemetry_logs
+                WHERE task_id = CAST(:task_id AS UUID)
+                  AND user_id = CAST(:user_id AS UUID)
+                  AND source = 'gdocs'
+                  AND external_id IS NOT NULL
+                  AND LOWER(TRIM(COALESCE(metadata->>'validation_status', ''))) IN ('valid', 'verified', 'terverifikasi')
+            ");
+            $existingStmt->execute(['task_id' => $taskId, 'user_id' => (string) $memberId]);
+            foreach ($existingStmt->fetchAll(PDO::FETCH_ASSOC) as $exRow) {
+                $exId = (string) ($exRow['external_id'] ?? '');
+                if ($exId === '') {
+                    continue;
+                }
+                $seenExternalIds[$exId] = true;
+                $v2Inputs[] = [
+                    'source' => 'gdocs',
+                    'external_id' => $exId,
+                    'task_id' => $taskId,
+                    'user_id' => (string) $memberId,
+                    'document_id' => (string) ($exRow['document_id'] ?: $task['external_resource_id']),
+                    'activity_timestamp' => (string) $exRow['activity_timestamp'],
+                    'v1_validation' => ['is_valid' => true, 'validation_status' => 'valid'],
+                ];
+            }
+
             foreach ($activities as $activity) {
                 $candidates = fs_google_filter_activity_actions($activity);
                 foreach ($candidates as $candidate) {
@@ -814,7 +847,7 @@ function fs_google_sync_task(string $taskId): array
                         (int) $actionIndex
                     );
 
-                    // Jalankan validasi event secara komprehensif
+                    // Jalankan validasi event secara komprehensif (V1)
                     $eventData = [
                         'source' => 'gdocs',
                         'task_id' => $taskId,
@@ -848,31 +881,60 @@ function fs_google_sync_task(string $taskId): array
                         'activity_concept' => 'Detected Activity Event',
                     ];
 
-                    $insert = $pdo->prepare("
-                        INSERT INTO public.telemetry_logs (
-                            task_id, group_id, user_id, source, external_id,
-                            activity_timestamp, raw_delta, filtered_delta, metadata, created_at
-                        ) VALUES (
-                            CAST(:task_id AS UUID), CAST(:group_id AS UUID), CAST(:user_id AS UUID),
-                            'gdocs', :external_id, :activity_timestamp,
-                            :raw_delta, :filtered_delta, CAST(:metadata AS JSONB), CURRENT_TIMESTAMP
-                        ) ON CONFLICT (task_id, source, external_id)
-                        WHERE task_id IS NOT NULL
-                          AND external_id IS NOT NULL
-                        DO NOTHING
-                    ");
-                    $insert->execute([
-                        'task_id' => $taskId,
-                        'group_id' => $task['group_id'],
-                        'user_id' => $memberId,
+                    $memberPrepared[] = [
                         'external_id' => $externalId,
-                        'activity_timestamp' => $activityTime,
-                        'raw_delta' => $validation['raw_delta'],
-                        'filtered_delta' => $validation['filtered_delta'],
-                        'metadata' => json_encode($metadata, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
-                    ]);
-                    $inserted += $insert->rowCount();
+                        'activity_time' => $activityTime,
+                        'validation' => $validation,
+                        'metadata' => $metadata,
+                    ];
+                    if (!isset($seenExternalIds[$externalId])) {
+                        $seenExternalIds[$externalId] = true;
+                        $v2Inputs[] = [
+                            'source' => 'gdocs',
+                            'external_id' => $externalId,
+                            'task_id' => $taskId,
+                            'user_id' => (string) $memberId,
+                            'document_id' => (string) $task['external_resource_id'],
+                            'activity_timestamp' => $activityTime,
+                            'v1_validation' => $validation,
+                        ];
+                    }
                 }
+            }
+
+            $v2Map = $v2Inputs !== [] ? fs_v2_evaluate_batch($v2Inputs) : [];
+            $insert = $pdo->prepare("
+                INSERT INTO public.telemetry_logs (
+                    task_id, group_id, user_id, source, external_id,
+                    activity_timestamp, raw_delta, filtered_delta, metadata, created_at
+                ) VALUES (
+                    CAST(:task_id AS UUID), CAST(:group_id AS UUID), CAST(:user_id AS UUID),
+                    'gdocs', :external_id, :activity_timestamp,
+                    :raw_delta, :filtered_delta, CAST(:metadata AS JSONB), CURRENT_TIMESTAMP
+                ) ON CONFLICT (task_id, source, external_id)
+                WHERE task_id IS NOT NULL
+                  AND external_id IS NOT NULL
+                DO NOTHING
+            ");
+
+            foreach ($memberPrepared as $prep) {
+                $extId = $prep['external_id'];
+                $metadata = $prep['metadata'];
+                if (isset($v2Map[$extId])) {
+                    $metadata['_fairshare_validation_v2'] = $v2Map[$extId];
+                }
+                $validation = $prep['validation'];
+                $insert->execute([
+                    'task_id' => $taskId,
+                    'group_id' => $task['group_id'],
+                    'user_id' => $memberId,
+                    'external_id' => $extId,
+                    'activity_timestamp' => $prep['activity_time'],
+                    'raw_delta' => $validation['raw_delta'],
+                    'filtered_delta' => $validation['filtered_delta'],
+                    'metadata' => json_encode($metadata, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+                ]);
+                $inserted += $insert->rowCount();
             }
             // Advance cursor only after all pagination and activity processing succeed for this member
             $state[(string) $memberId] = $syncStartedAt;

@@ -5,6 +5,7 @@ if (!defined('FS_ROOT')) {
     define('FS_ROOT', dirname(__DIR__, 2));
 }
 require_once FS_ROOT . '/includes/bootstrap.php';
+require_once FS_ROOT . '/includes/validation_v2.php';
 
 /** Safely detect the migration-005 table; database errors are allowed to surface. */
 function fs_github_app_schema_available(PDO $pdo): bool
@@ -845,12 +846,19 @@ function fs_github_ingest_commits(
     callable $validator,
     callable $inserter,
     string $repositoryFullName,
-    ?string $deliveryId = null
+    ?string $deliveryId = null,
+    ?callable $detailFetcher = null,
+    int $maxDetailFetches = 30
 ): array {
     $inserted = 0;
     $valid = 0;
     $unattributed = 0;
     $skippedDuplicates = 0;
+
+    $prepared = [];
+    $v2Inputs = [];
+    $detailCache = [];
+    $detailFetchCount = 0;
 
     foreach ($commits as $commit) {
         if (!is_array($commit)) {
@@ -895,6 +903,23 @@ function fs_github_ingest_commits(
         ];
         $validation = $validator($event, $taskContext);
 
+        // Shadow Mode V2 detail enrichment (aman terhadap rate limit & tanpa mengubah V1)
+        $commitDetail = is_array($commit['detail'] ?? null) ? $commit['detail'] : null;
+        if ($commitDetail === null && !empty($validation['is_valid']) && $detailFetcher !== null) {
+            if (array_key_exists($sha, $detailCache)) {
+                $commitDetail = $detailCache[$sha];
+            } elseif ($detailFetchCount < $maxDetailFetches) {
+                $detailFetchCount++;
+                try {
+                    $fetched = $detailFetcher($sha);
+                    $commitDetail = is_array($fetched) ? $fetched : null;
+                } catch (Throwable) {
+                    $commitDetail = null;
+                }
+                $detailCache[$sha] = $commitDetail;
+            }
+        }
+
         $metadata = [
             'validation_status' => $validation['validation_status'],
             'validation_reason' => $validation['validation_reason'],
@@ -913,12 +938,43 @@ function fs_github_ingest_commits(
             $metadata['github_delivery_id'] = $deliveryId;
         }
 
+        $prepared[] = [
+            'external_id' => $externalId,
+            'timestamp' => $timestamp,
+            'actor_attributed' => $actorAttributed,
+            'user_id' => $userId,
+            'validation' => $validation,
+            'metadata' => $metadata,
+        ];
+        $v2Inputs[] = [
+            'source' => 'github',
+            'external_id' => $externalId,
+            'task_id' => (string) ($taskContext['task_id'] ?? ''),
+            'user_id' => $userId,
+            'repository' => $repositoryFullName,
+            'activity_timestamp' => $timestamp,
+            'commit_message' => (string) ($commit['message'] ?? ''),
+            'commit_detail' => $commitDetail,
+            'v1_validation' => $validation,
+        ];
+    }
+
+    $v2Map = $v2Inputs !== [] ? fs_v2_evaluate_batch($v2Inputs) : [];
+
+    foreach ($prepared as $item) {
+        $extId = $item['external_id'];
+        $metadata = $item['metadata'];
+        if (isset($v2Map[$extId])) {
+            $metadata['_fairshare_validation_v2'] = $v2Map[$extId];
+        }
+        $validation = $item['validation'];
+
         $rowCount = (int) $inserter([
             'task_id' => (string) ($taskContext['task_id'] ?? ''),
             'group_id' => (string) ($taskContext['group_id'] ?? ''),
-            'user_id' => $actorAttributed ? $userId : null,
-            'external_id' => $externalId,
-            'activity_timestamp' => $timestamp,
+            'user_id' => $item['actor_attributed'] ? $item['user_id'] : null,
+            'external_id' => $extId,
+            'activity_timestamp' => $item['timestamp'],
             'raw_delta' => (float) $validation['raw_delta'],
             'filtered_delta' => (float) $validation['filtered_delta'],
             'metadata' => $metadata,
@@ -1166,37 +1222,48 @@ function fs_github_sync_task(string $taskId, ?PDO $pdo = null, ?callable $transp
                 $token,
                 $transport
             );
+
+            $normalizedCommits = [];
+            foreach ($rawCommits as $item) {
+                if (!is_array($item) || empty($item['sha'])) {
+                    continue;
+                }
+                if ($headSha === null) {
+                    $headSha = (string) $item['sha'];
+                }
+                $commitData = is_array($item['commit'] ?? null) ? $item['commit'] : [];
+                $authorMeta = is_array($commitData['author'] ?? null) ? $commitData['author'] : [];
+                $committerMeta = is_array($commitData['committer'] ?? null) ? $commitData['committer'] : [];
+                $authorObj = is_array($item['author'] ?? null) ? $item['author'] : [];
+                $normalizedCommits[] = [
+                    'sha' => (string) $item['sha'],
+                    'timestamp' => (string) ($authorMeta['date'] ?? ($committerMeta['date'] ?? '')),
+                    'author_github_id' => $authorObj['id'] ?? null,
+                    'message' => (string) ($commitData['message'] ?? ''),
+                ];
+            }
+
+            $detailFetcher = static fn(string $sha): ?array => fs_github_fetch_commit_detail(
+                (string) $repoRow['owner_login'],
+                (string) $repoRow['repository_name'],
+                $sha,
+                $token,
+                $transport
+            );
+
+            $result = fs_github_ingest_commits(
+                $normalizedCommits,
+                $taskContext,
+                static fn(string $gid): ?string => fs_github_resolve_verified_user_id($pdo, $gid),
+                static fn(array $event, array $ctx): array => fs_validate_telemetry_event($event, $ctx, $pdo),
+                static fn(array $row): int => fs_github_insert_telemetry_row($pdo, $row),
+                (string) $repoRow['full_name'],
+                null,
+                $detailFetcher
+            );
         } finally {
             unset($token);
         }
-
-        $normalizedCommits = [];
-        foreach ($rawCommits as $item) {
-            if (!is_array($item) || empty($item['sha'])) {
-                continue;
-            }
-            if ($headSha === null) {
-                $headSha = (string) $item['sha'];
-            }
-            $commitData = is_array($item['commit'] ?? null) ? $item['commit'] : [];
-            $authorMeta = is_array($commitData['author'] ?? null) ? $commitData['author'] : [];
-            $committerMeta = is_array($commitData['committer'] ?? null) ? $commitData['committer'] : [];
-            $authorObj = is_array($item['author'] ?? null) ? $item['author'] : [];
-            $normalizedCommits[] = [
-                'sha' => (string) $item['sha'],
-                'timestamp' => (string) ($authorMeta['date'] ?? ($committerMeta['date'] ?? '')),
-                'author_github_id' => $authorObj['id'] ?? null,
-            ];
-        }
-
-        $result = fs_github_ingest_commits(
-            $normalizedCommits,
-            $taskContext,
-            static fn(string $gid): ?string => fs_github_resolve_verified_user_id($pdo, $gid),
-            static fn(array $event, array $ctx): array => fs_validate_telemetry_event($event, $ctx, $pdo),
-            static fn(array $row): int => fs_github_insert_telemetry_row($pdo, $row),
-            (string) $repoRow['full_name']
-        );
         $finalStatus = 'synced';
         $errorCode = null;
         $result['status'] = 'synced';
@@ -1346,35 +1413,54 @@ function fs_github_handle_webhook_event(
             }
             $sha = (string) $c['id'];
             $authorId = $c['author']['id'] ?? null;
+            $prefetchedDetail = null;
             if (($authorId === null || $authorId === '') && $instId > 0) {
                 try {
                     if ($token === null) {
                         $tokenInfo = fs_github_create_installation_token($instId, fs_github_app_config(), $transport);
                         $token = $tokenInfo['token'];
                     }
-                    $detail = fs_github_fetch_commit_detail((string) $linked['owner_login'], (string) $linked['repository_name'], $sha, $token, $transport);
-                    $authorId = $detail['author']['id'] ?? null;
+                    $prefetchedDetail = fs_github_fetch_commit_detail((string) $linked['owner_login'], (string) $linked['repository_name'], $sha, $token, $transport);
+                    $authorId = $prefetchedDetail['author']['id'] ?? null;
                 } catch (Throwable $e) {
                     $authorId = null;
+                    $prefetchedDetail = null;
                 }
             }
             $normalized[] = [
                 'sha' => $sha,
                 'timestamp' => (string) ($c['timestamp'] ?? ''),
                 'author_github_id' => $authorId,
+                'message' => (string) ($c['message'] ?? ''),
+                'detail' => $prefetchedDetail,
             ];
         }
-        unset($token);
 
-        $stats = fs_github_ingest_commits(
-            $normalized,
-            $taskContext,
-            static fn(string $gid): ?string => fs_github_resolve_verified_user_id($pdo, $gid),
-            static fn(array $event, array $ctx): array => fs_validate_telemetry_event($event, $ctx, $pdo),
-            static fn(array $row): int => fs_github_insert_telemetry_row($pdo, $row),
-            (string) $linked['full_name'],
-            $deliveryId
-        );
+        $detailFetcher = static function (string $sha) use (&$token, $instId, $linked, $transport): ?array {
+            if ($instId <= 0) {
+                return null;
+            }
+            if ($token === null) {
+                $tokenInfo = fs_github_create_installation_token($instId, fs_github_app_config(), $transport);
+                $token = $tokenInfo['token'];
+            }
+            return fs_github_fetch_commit_detail((string) $linked['owner_login'], (string) $linked['repository_name'], $sha, $token, $transport);
+        };
+
+        try {
+            $stats = fs_github_ingest_commits(
+                $normalized,
+                $taskContext,
+                static fn(string $gid): ?string => fs_github_resolve_verified_user_id($pdo, $gid),
+                static fn(array $event, array $ctx): array => fs_validate_telemetry_event($event, $ctx, $pdo),
+                static fn(array $row): int => fs_github_insert_telemetry_row($pdo, $row),
+                (string) $linked['full_name'],
+                $deliveryId,
+                $detailFetcher
+            );
+        } finally {
+            unset($token);
+        }
         return ['ok' => true, 'event' => 'push'] + $stats;
     }
 
