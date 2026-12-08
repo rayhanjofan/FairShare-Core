@@ -188,6 +188,157 @@ $check(
         && $res8['gdoc-mid-1']['session_id'] === $res8['gdoc-mid-2']['session_id']
 );
 
+// 8b. Legacy V1 event 3 menit sebelum event V2 baru: legacy tidak boleh menjadi anchor V2
+$res8b = fs_v2_evaluate_batch([
+    [
+        'source' => 'gdocs', 'external_id' => 'legacy-v1-779ad899', 'task_id' => $taskA,
+        'user_id' => $user1, 'document_id' => 'doc-1',
+        'activity_timestamp' => '2026-12-08 04:49:58',
+        'is_legacy_v1' => true,
+        'v1_validation' => $mkV1Valid(),
+    ],
+    [
+        'source' => 'gdocs', 'external_id' => 'v2-new-a361eb01', 'task_id' => $taskA,
+        'user_id' => $user1, 'document_id' => 'doc-1',
+        'activity_timestamp' => '2026-12-08 04:52:59',
+        'v1_validation' => $mkV1Valid(),
+    ],
+    [
+        'source' => 'gdocs', 'external_id' => 'v2-new-0bd1524d', 'task_id' => $taskA,
+        'user_id' => $user1, 'document_id' => 'doc-1',
+        'activity_timestamp' => '2026-12-08 05:04:27',
+        'v1_validation' => $mkV1Valid(),
+    ],
+]);
+$check(
+    '8b. GDocs: legacy V1 event 3m before V2 event never becomes V2 anchor',
+    !isset($res8b['legacy-v1-779ad899'])
+        && $res8b['v2-new-a361eb01']['shadow_status'] === 'valid'
+        && (float) $res8b['v2-new-a361eb01']['shadow_weight'] === 1.0
+        && $res8b['v2-new-0bd1524d']['shadow_status'] === 'consolidated'
+        && $res8b['v2-new-0bd1524d']['reason'] === 'session_consolidated'
+);
+
+// 8c. Satu event V2 baru tanpa riwayat V2: harus valid
+$res8c = fs_v2_evaluate_batch([[
+    'source' => 'gdocs', 'external_id' => 'v2-single', 'task_id' => $taskA,
+    'user_id' => $user1, 'document_id' => 'doc-1',
+    'activity_timestamp' => '2026-12-08 06:00:00',
+    'v1_validation' => $mkV1Valid(),
+]]);
+$check(
+    '8c. GDocs: single new V2 event without V2 history is valid',
+    $res8c['v2-single']['shadow_status'] === 'valid' && (float) $res8c['v2-single']['shadow_filtered_delta'] === 1.0
+);
+
+// 8d. Pastikan query history google_service.php memfilter hanya record yang memiliki _fairshare_validation_v2
+$googleSrc = file_get_contents(dirname(__DIR__) . '/integrations/google/google_service.php') ?: '';
+$check(
+    '8d. google_service.php history query filters for _fairshare_validation_v2',
+    str_contains($googleSrc, "jsonb_exists(metadata, '_fairshare_validation_v2')")
+        && str_contains($googleSrc, "IN ('valid', 'consolidated')")
+        && str_contains($googleSrc, "'is_persisted_v2' => true")
+);
+
+// 8e. Cross-sync continuity: Batch 1 (A valid) -> Batch 2 +3m (B consolidated, same session_id) -> Batch 3 +3m (C consolidated, same session_id)
+$syncEvA = [
+    'source' => 'gdocs', 'external_id' => 'cross-A', 'task_id' => $taskA,
+    'user_id' => $user1, 'document_id' => 'doc-1',
+    'activity_timestamp' => '2026-12-08 16:00:00', 'v1_validation' => $mkV1Valid(),
+];
+$batch1Res = fs_v2_evaluate_batch([$syncEvA]);
+$sessIdA = $batch1Res['cross-A']['session_id'];
+
+$persistedA = $syncEvA + [
+    'is_persisted_v2' => true,
+    'persisted_shadow_status' => 'valid',
+    'persisted_session_id' => $sessIdA,
+];
+$syncEvB = [
+    'source' => 'gdocs', 'external_id' => 'cross-B', 'task_id' => $taskA,
+    'user_id' => $user1, 'document_id' => 'doc-1',
+    'activity_timestamp' => '2026-12-08 16:03:00', 'v1_validation' => $mkV1Valid(),
+];
+$batch2Res = fs_v2_evaluate_batch([$persistedA, $syncEvB]);
+
+$persistedB = $syncEvB + [
+    'is_persisted_v2' => true,
+    'persisted_shadow_status' => 'consolidated',
+    'persisted_session_id' => $sessIdA,
+];
+$syncEvC = [
+    'source' => 'gdocs', 'external_id' => 'cross-C', 'task_id' => $taskA,
+    'user_id' => $user1, 'document_id' => 'doc-1',
+    'activity_timestamp' => '2026-12-08 16:06:00', 'v1_validation' => $mkV1Valid(),
+];
+$batch3Res = fs_v2_evaluate_batch([$persistedA, $persistedB, $syncEvC]);
+
+$check(
+    '8e. Cross-sync normal continuity: Batch 1 valid -> Batch 2 & 3 consolidated with persistent session_id',
+    $batch1Res['cross-A']['shadow_status'] === 'valid'
+        && $batch2Res['cross-B']['shadow_status'] === 'consolidated'
+        && $batch2Res['cross-B']['session_id'] === $sessIdA
+        && $batch3Res['cross-C']['shadow_status'] === 'consolidated'
+        && $batch3Res['cross-C']['session_id'] === $sessIdA
+);
+
+// 8f. Orphan consolidated history (production case: a361eb01 & 0bd1524d consolidated without valid anchor) -> new event 7c5d55f1 must be valid!
+$orphanA = [
+    'source' => 'gdocs', 'external_id' => 'orphan-a361eb01', 'task_id' => $taskA,
+    'user_id' => $user1, 'document_id' => 'doc-1',
+    'activity_timestamp' => '2026-12-08 04:52:59',
+    'is_persisted_v2' => true,
+    'persisted_shadow_status' => 'consolidated',
+    'persisted_session_id' => 'sess_90a88747b6e011d4',
+    'v1_validation' => $mkV1Valid(),
+];
+$orphanB = [
+    'source' => 'gdocs', 'external_id' => 'orphan-0bd1524d', 'task_id' => $taskA,
+    'user_id' => $user1, 'document_id' => 'doc-1',
+    'activity_timestamp' => '2026-12-08 05:04:27',
+    'is_persisted_v2' => true,
+    'persisted_shadow_status' => 'consolidated',
+    'persisted_session_id' => 'sess_90a88747b6e011d4',
+    'v1_validation' => $mkV1Valid(),
+];
+$newAfterOrphan = [
+    'source' => 'gdocs', 'external_id' => 'new-7c5d55f1', 'task_id' => $taskA,
+    'user_id' => $user1, 'document_id' => 'doc-1',
+    'activity_timestamp' => '2026-12-08 05:07:29',
+    'v1_validation' => $mkV1Valid(),
+];
+$followUpNew = [
+    'source' => 'gdocs', 'external_id' => 'new-follow-up', 'task_id' => $taskA,
+    'user_id' => $user1, 'document_id' => 'doc-1',
+    'activity_timestamp' => '2026-12-08 05:10:00',
+    'v1_validation' => $mkV1Valid(),
+];
+$orphanRes = fs_v2_evaluate_batch([$orphanA, $orphanB, $newAfterOrphan, $followUpNew]);
+$check(
+    '8f. Orphan consolidated history never becomes anchor; new event starts valid session & next consolidates',
+    $orphanRes['new-7c5d55f1']['shadow_status'] === 'valid'
+        && (float) $orphanRes['new-7c5d55f1']['shadow_weight'] === 1.0
+        && $orphanRes['new-7c5d55f1']['session_id'] !== 'sess_90a88747b6e011d4'
+        && $orphanRes['new-follow-up']['shadow_status'] === 'consolidated'
+        && $orphanRes['new-follow-up']['session_id'] === $orphanRes['new-7c5d55f1']['session_id']
+);
+
+// 8g. Legacy V1 + orphan consolidated history -> neither becomes anchor; new event is valid
+$legacyV1Row = [
+    'source' => 'gdocs', 'external_id' => 'legacy-779ad899', 'task_id' => $taskA,
+    'user_id' => $user1, 'document_id' => 'doc-1',
+    'activity_timestamp' => '2026-12-08 04:49:58',
+    'is_legacy_v1' => true,
+    'v1_validation' => $mkV1Valid(),
+];
+$mixedOrphanRes = fs_v2_evaluate_batch([$legacyV1Row, $orphanA, $orphanB, $newAfterOrphan]);
+$check(
+    '8g. Legacy V1 + orphan consolidated history -> new event is valid with fresh session_id',
+    !isset($mixedOrphanRes['legacy-779ad899'])
+        && $mixedOrphanRes['new-7c5d55f1']['shadow_status'] === 'valid'
+        && (float) $mixedOrphanRes['new-7c5d55f1']['shadow_weight'] === 1.0
+);
+
 // =========================================================================
 // GITHUB TESTS (9 - 19)
 // =========================================================================

@@ -795,14 +795,21 @@ function fs_google_sync_task(string $taskId): array
             $v2Inputs = [];
             $seenExternalIds = [];
 
-            // Muat event gdocs yang sudah ada di DB untuk task & member ini agar session window lintas sync tetap akurat
+            // Muat hanya event gdocs yang sudah dievaluasi V2 (bukan record historis V1) beserta status & session_id-nya
             $existingStmt = $pdo->prepare("
-                SELECT external_id, activity_timestamp::text AS activity_timestamp, metadata->>'document_id' AS document_id
+                SELECT
+                    external_id,
+                    activity_timestamp::text AS activity_timestamp,
+                    metadata->>'document_id' AS document_id,
+                    LOWER(TRIM(COALESCE(metadata->'_fairshare_validation_v2'->>'shadow_status', ''))) AS v2_shadow_status,
+                    NULLIF(TRIM(COALESCE(metadata->'_fairshare_validation_v2'->>'session_id', '')), '') AS v2_session_id
                 FROM public.telemetry_logs
                 WHERE task_id = CAST(:task_id AS UUID)
                   AND user_id = CAST(:user_id AS UUID)
                   AND source = 'gdocs'
                   AND external_id IS NOT NULL
+                  AND jsonb_exists(metadata, '_fairshare_validation_v2')
+                  AND LOWER(TRIM(COALESCE(metadata->'_fairshare_validation_v2'->>'shadow_status', ''))) IN ('valid', 'consolidated')
                   AND LOWER(TRIM(COALESCE(metadata->>'validation_status', ''))) IN ('valid', 'verified', 'terverifikasi')
             ");
             $existingStmt->execute(['task_id' => $taskId, 'user_id' => (string) $memberId]);
@@ -819,6 +826,9 @@ function fs_google_sync_task(string $taskId): array
                     'user_id' => (string) $memberId,
                     'document_id' => (string) ($exRow['document_id'] ?: $task['external_resource_id']),
                     'activity_timestamp' => (string) $exRow['activity_timestamp'],
+                    'is_persisted_v2' => true,
+                    'persisted_shadow_status' => (string) ($exRow['v2_shadow_status'] ?? ''),
+                    'persisted_session_id' => $exRow['v2_session_id'] !== null ? (string) $exRow['v2_session_id'] : null,
                     'v1_validation' => ['is_valid' => true, 'validation_status' => 'valid'],
                 ];
             }

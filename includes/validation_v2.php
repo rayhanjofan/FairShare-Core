@@ -370,6 +370,9 @@ function fs_v2_resolve_sessions(array $clusterEvents, int $windowMinutes = FS_V2
     $normalized = [];
 
     foreach ($clusterEvents as $ev) {
+        if (!empty($ev['is_legacy_v1'])) {
+            continue;
+        }
         $extId = (string) ($ev['external_id'] ?? '');
         $utc = fs_normalize_timestamp_to_utc((string) ($ev['activity_timestamp'] ?? ''));
         if ($extId === '' || $utc === null) {
@@ -380,6 +383,9 @@ function fs_v2_resolve_sessions(array $clusterEvents, int $windowMinutes = FS_V2
             'external_id' => $extId,
             'utc' => $utc,
             'epoch' => $epoch,
+            'is_persisted_v2' => !empty($ev['is_persisted_v2']),
+            'persisted_shadow_status' => isset($ev['persisted_shadow_status']) ? strtolower(trim((string) $ev['persisted_shadow_status'])) : null,
+            'persisted_session_id' => isset($ev['persisted_session_id']) && trim((string) $ev['persisted_session_id']) !== '' ? trim((string) $ev['persisted_session_id']) : null,
             'identity' => implode('|', [
                 strtolower((string) ($ev['task_id'] ?? '')),
                 strtolower((string) ($ev['user_id'] ?? '')),
@@ -423,10 +429,38 @@ function fs_v2_resolve_sessions(array $clusterEvents, int $windowMinutes = FS_V2
         }
 
         foreach ($sessions as $sessionItems) {
-            $anchor = $sessionItems[0];
-            $sessionId = 'sess_' . substr(hash('sha256', $identity . '|' . $anchor['utc'] . '|' . $anchor['external_id']), 0, 16);
-            $count = count($sessionItems);
-            foreach ($sessionItems as $idx => $item) {
+            // Buang orphan persisted 'consolidated' yang muncul sebelum persisted 'valid' anchor pertama
+            // (atau seluruhnya jika klaster tidak memiliki satupun persisted 'valid' anchor).
+            $filteredItems = [];
+            $seenValidPersistedAnchor = false;
+            foreach ($sessionItems as $item) {
+                $isPersisted = !empty($item['is_persisted_v2']);
+                $pStatus = $item['persisted_shadow_status'] ?? null;
+                if ($isPersisted && $pStatus === 'valid') {
+                    $seenValidPersistedAnchor = true;
+                    $filteredItems[] = $item;
+                } elseif ($isPersisted && $pStatus === 'consolidated') {
+                    if ($seenValidPersistedAnchor) {
+                        $filteredItems[] = $item;
+                    }
+                    // Jika belum ada persisted valid anchor, consolidated ini orphan -> jangan jadikan anchor
+                } else {
+                    // Event batch saat ini (belum dipersist)
+                    $filteredItems[] = $item;
+                }
+            }
+
+            if ($filteredItems === []) {
+                continue;
+            }
+
+            // Jika terdapat persisted 'valid' anchor, pertahankan session_id historisnya jika event batch baru tidak mendahuluinya
+            $anchor = $filteredItems[0];
+            $sessionId = (!empty($anchor['is_persisted_v2']) && ($anchor['persisted_shadow_status'] ?? '') === 'valid' && !empty($anchor['persisted_session_id']))
+                ? (string) $anchor['persisted_session_id']
+                : ('sess_' . substr(hash('sha256', $identity . '|' . $anchor['utc'] . '|' . $anchor['external_id']), 0, 16));
+            $count = count($filteredItems);
+            foreach ($filteredItems as $idx => $item) {
                 $assignments[$item['external_id']] = [
                     'session_id' => $sessionId,
                     'is_anchor' => $idx === 0,
@@ -465,6 +499,9 @@ function fs_v2_evaluate_batch(array $events, array $options = []): array
         }
         $src = strtolower((string) ($ev['source'] ?? ''));
         if ($src === 'gdocs') {
+            if (!empty($ev['is_legacy_v1'])) {
+                continue;
+            }
             $gdocsCandidates[] = $ev;
         } elseif ($src === 'github') {
             $detail = is_array($ev['commit_detail'] ?? null) ? $ev['commit_detail'] : null;
@@ -551,6 +588,9 @@ function fs_v2_evaluate_batch(array $events, array $options = []): array
     // 3. Evaluasi tiap event dan hasilkan payload shadow V2 konsisten
     $results = [];
     foreach ($events as $ev) {
+        if (!empty($ev['is_legacy_v1'])) {
+            continue;
+        }
         $extId = (string) ($ev['external_id'] ?? '');
         if ($extId === '') {
             continue;
