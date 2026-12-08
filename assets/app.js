@@ -507,3 +507,308 @@ function toast(message) {
     plot.addEventListener("mouseleave", hideTooltip);
   });
 })();
+
+// ==========================================
+// FAIRSHARE CUSTOM ACCESSIBLE SELECT POP-OUT
+// ==========================================
+(() => {
+  const roots = Array.from(document.querySelectorAll("[data-fs-select]"));
+  if (!roots.length) return;
+
+  const instances = [];
+
+  const closeTopbarPopups = () => {
+    const profilePanel = document.querySelector("[data-profile-panel]");
+    if (profilePanel && !profilePanel.hidden) {
+      profilePanel.hidden = true;
+      document.querySelector("[data-profile-toggle]")?.setAttribute("aria-expanded", "false");
+    }
+    const notifPanel = document.querySelector("[data-notification-panel]");
+    if (notifPanel && !notifPanel.hidden) {
+      notifPanel.hidden = true;
+      document.querySelector("[data-notification-toggle]")?.setAttribute("aria-expanded", "false");
+    }
+    const qaMenu = document.querySelector("[data-quick-action-menu]");
+    if (qaMenu && !qaMenu.hidden) {
+      qaMenu.hidden = true;
+      const qaBtn = document.querySelector("[data-quick-action-toggle]");
+      qaBtn?.setAttribute("aria-expanded", "false");
+      qaBtn?.classList.remove("active");
+    }
+  };
+
+  roots.forEach((root, idx) => {
+    const native = root.querySelector("select");
+    if (!native) return;
+
+    const menuId = `fs-select-menu-${idx + 1}`;
+    const labelEl = native.id ? document.querySelector(`label[for="${native.id}"]`) : null;
+    if (labelEl && !labelEl.id) {
+      labelEl.id = `fs-select-label-${idx + 1}`;
+    }
+
+    const trigger = document.createElement("button");
+    trigger.type = "button";
+    trigger.className = "fs-select-trigger";
+    trigger.setAttribute("data-fs-select-trigger", "");
+    trigger.setAttribute("role", "combobox");
+    trigger.setAttribute("aria-haspopup", "listbox");
+    trigger.setAttribute("aria-expanded", "false");
+    trigger.setAttribute("aria-controls", menuId);
+    if (labelEl) {
+      trigger.setAttribute("aria-labelledby", labelEl.id);
+    }
+
+    const valueSpan = document.createElement("span");
+    valueSpan.className = "fs-select-value";
+
+    const chevronSpan = document.createElement("span");
+    chevronSpan.className = "fs-select-chevron";
+    chevronSpan.setAttribute("aria-hidden", "true");
+    chevronSpan.innerHTML =
+      '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 8 10 13 15 8"/></svg>';
+
+    trigger.append(valueSpan, chevronSpan);
+
+    const menu = document.createElement("div");
+    menu.className = "fs-select-menu";
+    menu.id = menuId;
+    menu.setAttribute("role", "listbox");
+    menu.setAttribute("data-fs-select-menu", "");
+    if (labelEl) {
+      menu.setAttribute("aria-labelledby", labelEl.id);
+    }
+    menu.hidden = true;
+
+    let optionButtons = [];
+    let activeIndex = -1;
+
+    const syncSelectedDisplay = () => {
+      const selectedOpt = native.options[native.selectedIndex] || native.options[0];
+      const text = selectedOpt ? selectedOpt.textContent.trim() : "";
+      const isEmpty = !selectedOpt || selectedOpt.value === "";
+      valueSpan.textContent = text;
+      valueSpan.classList.toggle("is-placeholder", isEmpty);
+
+      optionButtons.forEach((btn, i) => {
+        const isSel = i === native.selectedIndex;
+        btn.setAttribute("aria-selected", isSel ? "true" : "false");
+      });
+    };
+
+    const setActiveIndex = (nextIdx) => {
+      if (!optionButtons.length) return;
+      const clamped = Math.max(0, Math.min(optionButtons.length - 1, nextIdx));
+      activeIndex = clamped;
+      optionButtons.forEach((btn, i) => {
+        btn.classList.toggle("is-active", i === clamped);
+      });
+      const activeBtn = optionButtons[clamped];
+      if (activeBtn) {
+        trigger.setAttribute("aria-activedescendant", activeBtn.id);
+        activeBtn.scrollIntoView({ block: "nearest" });
+      }
+    };
+
+    const updatePlacement = () => {
+      const rect = trigger.getBoundingClientRect();
+      const spaceBelow = window.innerHeight - rect.bottom;
+      const spaceAbove = rect.top;
+      const needed = Math.min(240, menu.scrollHeight + 16);
+      if (spaceBelow < needed && spaceAbove > spaceBelow) {
+        menu.setAttribute("data-placement", "top");
+      } else {
+        menu.removeAttribute("data-placement");
+      }
+    };
+
+    const close = ({ focusTrigger = false } = {}) => {
+      if (menu.hidden) return;
+      menu.hidden = true;
+      trigger.setAttribute("aria-expanded", "false");
+      trigger.removeAttribute("aria-activedescendant");
+      optionButtons.forEach((btn) => btn.classList.remove("is-active"));
+      if (focusTrigger) {
+        trigger.focus();
+      }
+    };
+
+    const open = () => {
+      instances.forEach((inst) => {
+        if (inst.root !== root) inst.close();
+      });
+      closeTopbarPopups();
+      menu.hidden = false;
+      trigger.setAttribute("aria-expanded", "true");
+      updatePlacement();
+      setActiveIndex(native.selectedIndex >= 0 ? native.selectedIndex : 0);
+    };
+
+    const selectIndex = (index) => {
+      if (index < 0 || index >= native.options.length) return;
+      const opt = native.options[index];
+      if (opt.disabled) return;
+      const changed = native.selectedIndex !== index;
+      native.selectedIndex = index;
+      syncSelectedDisplay();
+      if (changed) {
+        native.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      close({ focusTrigger: true });
+    };
+
+    const buildOptions = () => {
+      menu.innerHTML = "";
+      optionButtons = Array.from(native.options).map((opt, i) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "fs-select-option";
+        btn.id = `${menuId}-opt-${i}`;
+        btn.setAttribute("role", "option");
+        btn.setAttribute("data-value", opt.value);
+        if (opt.value === "") {
+          btn.setAttribute("data-empty", "true");
+        }
+        if (opt.disabled) {
+          btn.disabled = true;
+        }
+        btn.tabIndex = -1;
+
+        const lbl = document.createElement("span");
+        lbl.className = "fs-select-option-label";
+        lbl.textContent = opt.textContent.trim();
+
+        const check = document.createElement("span");
+        check.className = "fs-select-check";
+        check.setAttribute("aria-hidden", "true");
+        check.innerHTML =
+          '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 10.5 8 14.5 16 6.5"/></svg>';
+
+        btn.append(lbl, check);
+
+        btn.addEventListener("mouseenter", () => setActiveIndex(i));
+        btn.addEventListener("click", (event) => {
+          event.stopPropagation();
+          selectIndex(i);
+        });
+
+        menu.appendChild(btn);
+        return btn;
+      });
+      syncSelectedDisplay();
+    };
+
+    native.tabIndex = -1;
+    native.setAttribute("aria-hidden", "true");
+    root.classList.add("is-enhanced");
+    root.append(trigger, menu);
+    buildOptions();
+
+    trigger.addEventListener("click", (event) => {
+      event.stopPropagation();
+      if (menu.hidden) {
+        open();
+      } else {
+        close();
+      }
+    });
+
+    trigger.addEventListener("keydown", (event) => {
+      const isOpen = !menu.hidden;
+      switch (event.key) {
+        case "ArrowDown":
+          event.preventDefault();
+          if (!isOpen) {
+            open();
+          } else {
+            setActiveIndex(activeIndex + 1);
+          }
+          break;
+        case "ArrowUp":
+          event.preventDefault();
+          if (!isOpen) {
+            open();
+          } else {
+            setActiveIndex(activeIndex - 1);
+          }
+          break;
+        case "Home":
+          if (isOpen) {
+            event.preventDefault();
+            setActiveIndex(0);
+          }
+          break;
+        case "End":
+          if (isOpen) {
+            event.preventDefault();
+            setActiveIndex(optionButtons.length - 1);
+          }
+          break;
+        case "Enter":
+        case " ":
+          event.preventDefault();
+          if (!isOpen) {
+            open();
+          } else if (activeIndex >= 0) {
+            selectIndex(activeIndex);
+          }
+          break;
+        case "Escape":
+          if (isOpen) {
+            event.preventDefault();
+            close({ focusTrigger: true });
+          }
+          break;
+        case "Tab":
+          if (isOpen) {
+            close();
+          }
+          break;
+      }
+    });
+
+    if (labelEl) {
+      labelEl.addEventListener("click", (event) => {
+        event.preventDefault();
+        trigger.focus();
+        open();
+      });
+    }
+
+    native.addEventListener("change", syncSelectedDisplay);
+    native.addEventListener("invalid", () => {
+      open();
+      trigger.focus();
+    });
+
+    if (native.form) {
+      native.form.addEventListener("reset", () => {
+        requestAnimationFrame(syncSelectedDisplay);
+      });
+    }
+
+    instances.push({ root, close, menu });
+  });
+
+  document.addEventListener(
+    "click",
+    (event) => {
+      instances.forEach((inst) => {
+        if (!inst.root.contains(event.target) && !inst.menu.hidden) {
+          inst.close();
+        }
+      });
+    },
+    true
+  );
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      instances.forEach((inst) => {
+        if (!inst.menu.hidden) {
+          inst.close({ focusTrigger: true });
+        }
+      });
+    }
+  });
+})();

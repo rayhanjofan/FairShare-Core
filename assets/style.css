@@ -5077,19 +5077,22 @@ textarea,
 /* ==========================================================================
    KELAS SAYA UI REFINEMENT — STATUS AKSES ALIGNMENT & CLASS COUNT BADGE
    ========================================================================== */
-.classes-stats .stat-card {
+.classes-stats .stat-card,
+.teams-stats .stat-card {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
 }
-.classes-stats .stat-number {
+.classes-stats .stat-number,
+.teams-stats .stat-number {
   display: flex;
   align-items: center;
   min-height: 40px;
   line-height: 1.15;
   margin: 10px 0 9px;
 }
-.classes-stats .stat-number--role {
+.classes-stats .stat-number--role,
+.teams-stats .stat-number--role {
   font-family: Manrope, "DM Sans", sans-serif;
   font-size: 18px;
   font-weight: 800;
@@ -5099,7 +5102,8 @@ textarea,
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.classes-stats .stat-foot {
+.classes-stats .stat-foot,
+.teams-stats .stat-foot {
   margin-top: auto;
 }
 :root {
@@ -5112,12 +5116,14 @@ textarea,
   --classes-badge-text: #f8fafc;
   --classes-badge-border: #4e4282;
 }
-.classes-list-panel .pill.purple {
+.classes-list-panel .pill.purple,
+.teams-list-panel .pill.purple {
   background: var(--classes-badge-bg);
   color: var(--classes-badge-text);
   border: 1px solid var(--classes-badge-border);
 }
-.classes-list-panel .class-count-badge {
+.classes-list-panel .class-count-badge,
+.teams-list-panel .teams-count-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -5130,16 +5136,19 @@ textarea,
 }
 
 @media (max-width: 900px) {
-  .classes-stats .stat-number--role {
+  .classes-stats .stat-number--role,
+  .teams-stats .stat-number--role {
     font-size: 15px;
   }
 }
 
 @media (max-width: 720px) {
-  .classes-stats .stat-number {
+  .classes-stats .stat-number,
+  .teams-stats .stat-number {
     min-height: 30px;
   }
-  .classes-stats .stat-number--role {
+  .classes-stats .stat-number--role,
+  .teams-stats .stat-number--role {
     font-size: 12.5px;
     white-space: normal;
     line-height: 1.2;
@@ -5180,5 +5189,334 @@ textarea,
     flex-direction: column;
     align-items: flex-start;
     gap: 6px;
+  }
+}
+
+/* ==========================================================================
+   KELOMPOK SAYA UI/UX MASTER REFINEMENT
+   Icon ✦, Project Manager Bar, Dark Mode Avatars & Profile, Form Controls
+   ========================================================================== */
+
+/* 3. Icon ✦ pada kartu kelompok — Light Mode dipertahankan, Dark Mode selaras 1 kelas */
+:root[data-theme="dark"] .group-symbol {
+  background: var(--classes-badge-bg);
+  color: var(--classes-badge-text);
+  border: 1px solid var(--classes-badge-border);
+}
+
+/* 4. Bar Project Manager — mengikuti sistem warna badge Ganjil (--classes-badge-*) */
+.group-pm-info {
+  margin: 12px 0 10px;
+  padding: 8px 12px;
+  background: var(--classes-badge-bg);
+  border: 1px solid var(--classes-badge-border);
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.group-pm-label {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--classes-badge-text);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.group-pm-label b {
+  font-weight: 800;
+  color: inherit;
+}
+
+/* Dark Mode divider hygiene on group card & side form */
+:root[data-theme="dark"] .group-card-foot,
+:root[data-theme="dark"] .form-separator {
+  border-top-color: var(--line);
+}
+:root[data-theme="dark"] .group-meta b {
+  color: #d6dbf2;
+}
+:root[data-theme="dark"] .group-main p,
+:root[data-theme="dark"] .group-meta {
+  color: var(--muted);
+}
+
+/* 5 & 6. Avatar anggota kelompok & Avatar profil header kanan atas (Dark Mode only) */
+:root[data-theme="dark"] .avatar {
+  background: var(--classes-badge-bg);
+  color: var(--classes-badge-text);
+  border: 2px solid var(--classes-badge-border);
+}
+:root[data-theme="dark"] .member-stack .avatar {
+  box-shadow: 0 0 0 1px #171b2e;
+}
+:root[data-theme="dark"] .avatar-top,
+:root[data-theme="dark"] .avatar-popup {
+  background: var(--classes-badge-bg);
+  color: var(--classes-badge-text);
+  border: 2px solid var(--classes-badge-border);
+}
+:root[data-theme="dark"] .top-user b {
+  color: var(--ink);
+}
+:root[data-theme="dark"] .top-user small {
+  color: var(--muted);
+}
+:root[data-theme="dark"] .profile-role-badge {
+  background: var(--classes-badge-bg);
+  color: var(--classes-badge-text);
+  border: 1px solid var(--classes-badge-border);
+}
+
+/* 7. Form Buat Kelompok Baru: Textarea & fallback Select selaras dengan input Nama Kelompok */
+.side-form select,
+.side-form textarea {
+  width: 100%;
+  border: 1px solid #e8e8f2;
+  border-radius: 9px;
+  padding: 11px 12px;
+  background: #fcfcff;
+  outline: none;
+  color: #41415e;
+  font-size: 10px;
+  line-height: 1.5;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+.side-form textarea {
+  min-height: 80px;
+  resize: vertical;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.side-form select:focus,
+.side-form textarea:focus {
+  border-color: #a69bff;
+  box-shadow: 0 0 0 3px #7564f51a;
+}
+:root[data-theme="dark"] .side-form input:focus,
+:root[data-theme="dark"] .side-form select:focus,
+:root[data-theme="dark"] .side-form textarea:focus {
+  border-color: #8b7dff !important;
+  box-shadow: 0 0 0 3px rgba(116, 99, 246, 0.24);
+}
+
+/* 7A. Custom Accessible Select (Pilih Kelas Perkuliahan) — Trigger rounded sedang & Pop-out selaras Profile Dropdown */
+.fs-select {
+  position: relative;
+  width: 100%;
+}
+.fs-select.is-enhanced .fs-select-native {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  pointer-events: none;
+  z-index: -1;
+}
+.fs-select-trigger {
+  width: 100%;
+  min-height: 35px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid #e8e8f2;
+  border-radius: 7px;
+  background: #fcfcff;
+  color: #41415e;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+.fs-select-trigger:hover {
+  border-color: #cfc8ff;
+  background: #f9f8ff;
+}
+.fs-select-trigger:focus-visible,
+.fs-select-trigger[aria-expanded="true"] {
+  outline: none;
+  border-color: #a69bff;
+  box-shadow: 0 0 0 3px #7564f51a;
+}
+.fs-select-value {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fs-select-value.is-placeholder {
+  color: #9699af;
+}
+.fs-select-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--muted);
+  transition: transform 0.18s ease, color 0.18s ease;
+}
+.fs-select-trigger[aria-expanded="true"] .fs-select-chevron {
+  transform: rotate(180deg);
+  color: var(--violet);
+}
+
+:root[data-theme="dark"] .fs-select-trigger {
+  background: #101427;
+  color: #edf0ff;
+  border-color: #3a4160;
+}
+:root[data-theme="dark"] .fs-select-trigger:hover {
+  border-color: #534987;
+  background: #141932;
+}
+:root[data-theme="dark"] .fs-select-trigger:focus-visible,
+:root[data-theme="dark"] .fs-select-trigger[aria-expanded="true"] {
+  border-color: #8b7dff;
+  box-shadow: 0 0 0 3px rgba(116, 99, 246, 0.24);
+}
+:root[data-theme="dark"] .fs-select-value.is-placeholder {
+  color: #8189aa;
+}
+:root[data-theme="dark"] .fs-select-trigger[aria-expanded="true"] .fs-select-chevron {
+  color: #b8adff;
+}
+
+.fs-select-menu[hidden] {
+  display: none !important;
+}
+.fs-select-menu {
+  position: absolute;
+  z-index: 65;
+  left: 0;
+  right: 0;
+  top: calc(100% + 8px);
+  max-height: min(240px, 45vh);
+  overflow-y: auto;
+  padding: 8px;
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 18px 50px rgba(29, 25, 70, 0.18);
+  color: var(--ink);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  animation: profileEnter 0.18s ease;
+}
+.fs-select-menu[data-placement="top"] {
+  top: auto;
+  bottom: calc(100% + 8px);
+}
+:root[data-theme="dark"] .fs-select-menu {
+  background: #171b2e;
+  border-color: #303651;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.5);
+}
+
+.fs-select-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.fs-select-option[data-empty="true"] {
+  color: var(--muted);
+  font-weight: 500;
+}
+.fs-select-option:hover,
+.fs-select-option.is-active {
+  background: var(--violet-light);
+  color: var(--violet-dark);
+}
+.fs-select-option[aria-selected="true"] {
+  background: var(--classes-badge-bg);
+  color: var(--classes-badge-text);
+  border-color: var(--classes-badge-border);
+  font-weight: 700;
+}
+.fs-select-option-label {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fs-select-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  opacity: 0;
+  color: var(--violet-dark);
+  transition: opacity 0.15s ease;
+}
+.fs-select-option[aria-selected="true"] .fs-select-check {
+  opacity: 1;
+}
+
+:root[data-theme="dark"] .fs-select-option {
+  color: #edf0ff;
+}
+:root[data-theme="dark"] .fs-select-option[data-empty="true"] {
+  color: var(--muted);
+}
+:root[data-theme="dark"] .fs-select-option:hover,
+:root[data-theme="dark"] .fs-select-option.is-active {
+  background: rgba(116, 99, 246, 0.18);
+  color: #ffffff;
+}
+:root[data-theme="dark"] .fs-select-option[aria-selected="true"] {
+  background: var(--classes-badge-bg);
+  color: var(--classes-badge-text);
+  border-color: var(--classes-badge-border);
+}
+:root[data-theme="dark"] .fs-select-option[aria-selected="true"] .fs-select-check {
+  color: #b8adff;
+}
+
+@media (max-width: 720px) {
+  .teams-list-panel .group-card-head {
+    flex-wrap: wrap;
+  }
+  .group-card-foot {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .group-card-foot > div {
+    flex-wrap: wrap;
+  }
+  .fs-select-menu {
+    max-width: calc(100vw - 32px);
+  }
+}
+
+@media (max-width: 560px) {
+  .teams-stats.three-stats {
+    grid-template-columns: 1fr;
+  }
+  .teams-stats .stat-card {
+    padding: 14px;
+  }
+  .teams-stats .stat-number--role {
+    font-size: 15px;
   }
 }

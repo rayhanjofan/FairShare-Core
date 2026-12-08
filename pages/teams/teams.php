@@ -307,7 +307,7 @@ if ($error) {
 }
 ?>
 
-<div class="stats-grid three-stats">
+<div class="stats-grid three-stats teams-stats">
     <article class="stat-card">
         <div class="stat-label"><?= $teacher ? 'TOTAL KELOMPOK TERPANTAU' : 'KELOMPOK SAYA' ?></div>
         <div class="stat-number"><?= count($groups) ?></div>
@@ -318,21 +318,21 @@ if ($error) {
         <div class="stat-number"><?= array_sum(array_map(fn($g) => count($g['members'] ?? []), $groups)) ?></div>
         <div class="stat-foot">Keanggotaan terverifikasi di Supabase</div>
     </article>
-    <article class="stat-card">
+    <article class="stat-card stat-card--access">
         <div class="stat-label">PERAN AKSES</div>
-        <div class="stat-number"><small><?= $teacher ? 'DOSEN PENGAMPU' : 'MAHASISWA' ?></small></div>
+        <div class="stat-number stat-number--role"><?= $teacher ? 'DOSEN PENGAMPU' : 'MAHASISWA' ?></div>
         <div class="stat-foot">Data dibatasi sesuai hak akses</div>
     </article>
 </div>
 
 <div class="team-layout">
-    <section class="panel">
+    <section class="panel teams-list-panel">
         <div class="panel-heading">
             <div>
                 <div class="panel-title"><?= $teacher ? 'Kelompok dalam Pemantauan' : 'Daftar Kelompok Saya' ?></div>
                 <div class="panel-sub"><?= $teacher ? 'Kelompok mahasiswa dari kelas yang kamu ajar' : 'Kelompok yang kamu ikuti di setiap kelas' ?></div>
             </div>
-            <span class="counter"><?= count($groups) ?> total</span>
+            <span class="pill purple class-count-badge teams-count-badge"><?= count($groups) ?> total</span>
         </div>
 
         <?php if (!$groups): ?>
@@ -375,8 +375,8 @@ if ($error) {
                         </div>
                     </div>
 
-                    <div class="group-pm-info" style="margin: 12px 0 10px; padding: 8px 12px; background: #f6f5ff; border-radius: 8px; display: flex; align-items: center; justify-content: space-between;">
-                        <span style="font-size: 11px; color: #5a49db; font-weight: 700;">
+                    <div class="group-pm-info">
+                        <span class="group-pm-label">
                             ★ Project Manager: <b><?= e($pm ? $pm['name'] : 'Belum ditetapkan') ?></b>
                         </span>
                         <?php if ($pm && strtolower((string) $pm['user_id']) === strtolower((string) $user['id'])): ?>
@@ -425,25 +425,27 @@ if ($error) {
                 <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
                 <input type="hidden" name="action" value="create">
 
-                <label>Pilih Kelas Perkuliahan <span class="text-danger">*</span></label>
+                <label for="create-group-class" id="create-group-class-label">Pilih Kelas Perkuliahan <span class="text-danger">*</span></label>
                 <?php $preselectedClassId = trim((string) ($_GET['class_id'] ?? '')); ?>
-                <select name="class_id" required>
-                    <option value="">-- Pilih Kelas --</option>
-                    <?php foreach ($myClasses as $mc): ?>
-                        <option value="<?= e($mc['id']) ?>" <?= ($preselectedClassId === (string) $mc['id'] || count($myClasses) === 1) ? 'selected' : '' ?>>
-                            <?= e($mc['name']) ?>
-                        </option>
-                    <?php endforeach; ?>
-                </select>
+                <div class="fs-select" data-fs-select>
+                    <select id="create-group-class" name="class_id" class="fs-select-native" required>
+                        <option value="">-- Pilih Kelas --</option>
+                        <?php foreach ($myClasses as $mc): ?>
+                            <option value="<?= e($mc['id']) ?>" <?= ($preselectedClassId === (string) $mc['id'] || count($myClasses) === 1) ? 'selected' : '' ?>>
+                                <?= e($mc['name']) ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
 
-                <label>Nama Kelompok <span class="text-danger">*</span></label>
-                <input name="name" required maxlength="150" placeholder="Contoh: Kelompok 01 - Smart App">
+                <label for="create-group-name">Nama Kelompok <span class="text-danger">*</span></label>
+                <input id="create-group-name" name="name" required maxlength="150" placeholder="Contoh: Kelompok 01 - Smart App">
 
-                <label>Deskripsi Proyek (Opsional)</label>
-                <textarea 
-                    name="description" 
-                    rows="3" 
-                    style="width: 100%; max-width: 100%; box-sizing: border-box; resize: vertical; min-height: 80px;" 
+                <label for="create-group-desc">Deskripsi Proyek (Opsional)</label>
+                <textarea
+                    id="create-group-desc"
+                    name="description"
+                    rows="3"
                     placeholder="Topik atau gambaran proyek kelompok..."></textarea>
 
                 <small class="muted" style="display:block; margin:6px 0 14px;">
