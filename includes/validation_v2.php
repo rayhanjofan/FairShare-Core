@@ -370,6 +370,9 @@ function fs_v2_resolve_sessions(array $clusterEvents, int $windowMinutes = FS_V2
     $normalized = [];
 
     foreach ($clusterEvents as $ev) {
+        if (!empty($ev['is_legacy_v1'])) {
+            continue;
+        }
         $extId = (string) ($ev['external_id'] ?? '');
         $utc = fs_normalize_timestamp_to_utc((string) ($ev['activity_timestamp'] ?? ''));
         if ($extId === '' || $utc === null) {
@@ -465,6 +468,9 @@ function fs_v2_evaluate_batch(array $events, array $options = []): array
         }
         $src = strtolower((string) ($ev['source'] ?? ''));
         if ($src === 'gdocs') {
+            if (!empty($ev['is_legacy_v1'])) {
+                continue;
+            }
             $gdocsCandidates[] = $ev;
         } elseif ($src === 'github') {
             $detail = is_array($ev['commit_detail'] ?? null) ? $ev['commit_detail'] : null;
@@ -551,6 +557,9 @@ function fs_v2_evaluate_batch(array $events, array $options = []): array
     // 3. Evaluasi tiap event dan hasilkan payload shadow V2 konsisten
     $results = [];
     foreach ($events as $ev) {
+        if (!empty($ev['is_legacy_v1'])) {
+            continue;
+        }
         $extId = (string) ($ev['external_id'] ?? '');
         if ($extId === '') {
             continue;

@@ -795,7 +795,7 @@ function fs_google_sync_task(string $taskId): array
             $v2Inputs = [];
             $seenExternalIds = [];
 
-            // Muat event gdocs yang sudah ada di DB untuk task & member ini agar session window lintas sync tetap akurat
+            // Muat hanya event gdocs yang sudah dievaluasi V2 (bukan record historis V1) agar session window lintas sync akurat
             $existingStmt = $pdo->prepare("
                 SELECT external_id, activity_timestamp::text AS activity_timestamp, metadata->>'document_id' AS document_id
                 FROM public.telemetry_logs
@@ -803,6 +803,8 @@ function fs_google_sync_task(string $taskId): array
                   AND user_id = CAST(:user_id AS UUID)
                   AND source = 'gdocs'
                   AND external_id IS NOT NULL
+                  AND jsonb_exists(metadata, '_fairshare_validation_v2')
+                  AND LOWER(TRIM(COALESCE(metadata->'_fairshare_validation_v2'->>'shadow_status', ''))) IN ('valid', 'consolidated')
                   AND LOWER(TRIM(COALESCE(metadata->>'validation_status', ''))) IN ('valid', 'verified', 'terverifikasi')
             ");
             $existingStmt->execute(['task_id' => $taskId, 'user_id' => (string) $memberId]);

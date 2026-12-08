@@ -188,6 +188,57 @@ $check(
         && $res8['gdoc-mid-1']['session_id'] === $res8['gdoc-mid-2']['session_id']
 );
 
+// 8b. Legacy V1 event 3 menit sebelum event V2 baru: legacy tidak boleh menjadi anchor V2
+$res8b = fs_v2_evaluate_batch([
+    [
+        'source' => 'gdocs', 'external_id' => 'legacy-v1-779ad899', 'task_id' => $taskA,
+        'user_id' => $user1, 'document_id' => 'doc-1',
+        'activity_timestamp' => '2026-12-08 04:49:58',
+        'is_legacy_v1' => true,
+        'v1_validation' => $mkV1Valid(),
+    ],
+    [
+        'source' => 'gdocs', 'external_id' => 'v2-new-a361eb01', 'task_id' => $taskA,
+        'user_id' => $user1, 'document_id' => 'doc-1',
+        'activity_timestamp' => '2026-12-08 04:52:59',
+        'v1_validation' => $mkV1Valid(),
+    ],
+    [
+        'source' => 'gdocs', 'external_id' => 'v2-new-0bd1524d', 'task_id' => $taskA,
+        'user_id' => $user1, 'document_id' => 'doc-1',
+        'activity_timestamp' => '2026-12-08 05:04:27',
+        'v1_validation' => $mkV1Valid(),
+    ],
+]);
+$check(
+    '8b. GDocs: legacy V1 event 3m before V2 event never becomes V2 anchor',
+    !isset($res8b['legacy-v1-779ad899'])
+        && $res8b['v2-new-a361eb01']['shadow_status'] === 'valid'
+        && (float) $res8b['v2-new-a361eb01']['shadow_weight'] === 1.0
+        && $res8b['v2-new-0bd1524d']['shadow_status'] === 'consolidated'
+        && $res8b['v2-new-0bd1524d']['reason'] === 'session_consolidated'
+);
+
+// 8c. Satu event V2 baru tanpa riwayat V2: harus valid
+$res8c = fs_v2_evaluate_batch([[
+    'source' => 'gdocs', 'external_id' => 'v2-single', 'task_id' => $taskA,
+    'user_id' => $user1, 'document_id' => 'doc-1',
+    'activity_timestamp' => '2026-12-08 06:00:00',
+    'v1_validation' => $mkV1Valid(),
+]]);
+$check(
+    '8c. GDocs: single new V2 event without V2 history is valid',
+    $res8c['v2-single']['shadow_status'] === 'valid' && (float) $res8c['v2-single']['shadow_filtered_delta'] === 1.0
+);
+
+// 8d. Pastikan query history google_service.php memfilter hanya record yang memiliki _fairshare_validation_v2
+$googleSrc = file_get_contents(dirname(__DIR__) . '/integrations/google/google_service.php') ?: '';
+$check(
+    '8d. google_service.php history query filters for _fairshare_validation_v2',
+    str_contains($googleSrc, "jsonb_exists(metadata, '_fairshare_validation_v2')")
+        && str_contains($googleSrc, "IN ('valid', 'consolidated')")
+);
+
 // =========================================================================
 // GITHUB TESTS (9 - 19)
 // =========================================================================
