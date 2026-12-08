@@ -197,7 +197,7 @@ if ($error) {
 }
 ?>
 
-<div class="stats-grid three-stats">
+<div class="stats-grid three-stats classes-stats">
     <article class="stat-card">
         <div class="stat-label"><?= $teacher ? 'TOTAL KELAS DIAJAR' : 'KELAS YANG DIIKUTI' ?></div>
         <div class="stat-number"><?= count($classes) ?></div>
@@ -213,14 +213,14 @@ if ($error) {
         </div>
         <div class="stat-foot"><?= $teacher ? 'Mahasiswa terdaftar di seluruh kelas' : 'Kelompok terbentuk di seluruh kelas' ?></div>
     </article>
-    <article class="stat-card">
+    <article class="stat-card stat-card--access">
         <div class="stat-label">STATUS AKSES</div>
-        <div class="stat-number"><small><?= $teacher ? 'DOSEN PENGAMPU' : 'MAHASISWA' ?></small></div>
+        <div class="stat-number stat-number--role"><?= $teacher ? 'DOSEN PENGAMPU' : 'MAHASISWA' ?></div>
         <div class="stat-foot">Data terisolasi secara aman per kelas</div>
     </article>
 </div>
 
-<div class="panel">
+<div class="panel classes-list-panel">
     <div class="panel-heading">
         <div>
             <div class="panel-title"><?= $teacher ? 'Daftar Kelas Milik Saya' : 'Kelas Terdaftar' ?></div>
@@ -228,7 +228,7 @@ if ($error) {
                 <?= $teacher ? 'Hanya kelas yang kamu buat yang tampil di sini.' : 'Kamu dapat mengakses kelompok dan tugas di setiap kelas yang diikuti.' ?>
             </div>
         </div>
-        <span class="counter"><?= count($classes) ?> kelas</span>
+        <span class="pill purple class-count-badge"><?= count($classes) ?> kelas</span>
     </div>
 
     <?php if (!$classes): ?>

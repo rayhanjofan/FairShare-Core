@@ -4917,7 +4917,7 @@ textarea,
 
   /* Semantic Task Status Badges (Light Mode) */
   --task-todo-bg: #f0edff;
-  --task-todo-text: #3b2d7a;
+  --task-todo-text: var(--factor-label-text);
   --task-todo-border: #d4c9f7;
 
   --task-progress-bg: #e6f2ff;
@@ -4997,7 +4997,7 @@ textarea,
   line-height: 1.5;
 }
 .factor-panel .factor-callout p {
-  color: var(--factor-callout-text);
+  color: var(--factor-label-text);
   font-size: 11px;
   line-height: 1.55;
 }
@@ -5071,5 +5071,114 @@ textarea,
   .task-list .task-state {
     font-size: 10px;
     padding: 3px 8px;
+  }
+}
+
+/* ==========================================================================
+   KELAS SAYA UI REFINEMENT — STATUS AKSES ALIGNMENT & CLASS COUNT BADGE
+   ========================================================================== */
+.classes-stats .stat-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.classes-stats .stat-number {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  line-height: 1.15;
+  margin: 10px 0 9px;
+}
+.classes-stats .stat-number--role {
+  font-family: Manrope, "DM Sans", sans-serif;
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: 0.015em;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.classes-stats .stat-foot {
+  margin-top: auto;
+}
+:root {
+  --classes-badge-bg: #f0edff;
+  --classes-badge-text: #5b46e8;
+  --classes-badge-border: #dfd8ff;
+}
+:root[data-theme="dark"] {
+  --classes-badge-bg: #2a234a;
+  --classes-badge-text: #f8fafc;
+  --classes-badge-border: #4e4282;
+}
+.classes-list-panel .pill.purple {
+  background: var(--classes-badge-bg);
+  color: var(--classes-badge-text);
+  border: 1px solid var(--classes-badge-border);
+}
+.classes-list-panel .class-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 10px;
+  border-radius: 6px;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+}
+
+@media (max-width: 900px) {
+  .classes-stats .stat-number--role {
+    font-size: 15px;
+  }
+}
+
+@media (max-width: 720px) {
+  .classes-stats .stat-number {
+    min-height: 30px;
+  }
+  .classes-stats .stat-number--role {
+    font-size: 12.5px;
+    white-space: normal;
+    line-height: 1.2;
+  }
+}
+
+/* ==========================================================================
+   GLOBAL FOOTER REFINEMENT — SYNCED WITH FAKTOR WEI CALLOUT TOKENS
+   ========================================================================== */
+.footer,
+:root[data-theme="dark"] .footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 14px 34px;
+  background: var(--factor-callout-bg);
+  border-top: 1px solid var(--factor-callout-border);
+  color: var(--factor-callout-text);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.45;
+}
+.footer span {
+  color: var(--factor-callout-text);
+}
+.footer b {
+  color: var(--factor-callout-icon);
+  font-weight: 800;
+  margin: 0 5px;
+}
+
+@media (max-width: 720px) {
+  .footer,
+  :root[data-theme="dark"] .footer {
+    padding: 14px 16px;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
   }
 }
