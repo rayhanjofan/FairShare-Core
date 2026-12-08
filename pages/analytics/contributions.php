@@ -309,7 +309,7 @@ page_heading(
                                     <?= e($i['source']) ?>
                                 </span>
                             </td>
-                            <td><small><?= e(format_date($i['date'])) ?></small></td>
+                            <td><small><?= e(!empty($i['activity_timestamp']) ? fs_format_utc_to_jakarta((string) $i['activity_timestamp'], 'd M Y') : format_date($i['date'])) ?></small></td>
                             <td><?= number_format((float) ($i['raw_delta'] ?? 1.0), 2) ?></td>
                             <td><b><?= number_format((float) ($i['filtered_delta'] ?? 0.0), 2) ?></b></td>
                             <td>

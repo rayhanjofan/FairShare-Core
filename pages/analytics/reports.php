@@ -143,7 +143,7 @@ if (($_GET['export'] ?? '') === 'csv') {
             $r['wei_formatted'],
             $r['status_label'],
             $r['team_task_done'],
-            !empty($r['last_activity_at']) ? date('Y-m-d H:i:s', strtotime((string)$r['last_activity_at'])) : '—',
+            !empty($r['last_activity_at']) ? fs_format_utc_to_jakarta((string) $r['last_activity_at'], 'Y-m-d H:i:s') . ' WIB' : '—',
         ]);
     }
     fclose($out);
@@ -277,7 +277,7 @@ if ($teacher) {
                             <td><small><?= e($r['team_task_done']) ?></small></td>
                             <td>
                                 <small class="muted">
-                                    <?= !empty($r['last_activity_at']) ? date('d M Y H:i', strtotime((string)$r['last_activity_at'])) . ' WIB' : '—' ?>
+                                    <?= !empty($r['last_activity_at']) ? e(fs_format_utc_to_jakarta((string) $r['last_activity_at'], 'd M Y H:i')) . ' WIB' : '—' ?>
                                 </small>
                             </td>
                         </tr>

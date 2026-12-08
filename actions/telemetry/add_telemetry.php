@@ -33,7 +33,7 @@ try {
     }
     $metadata = json_encode(['event_type' => $title, 'title' => $title, 'entry_mode' => 'manual_test', 'validation_status' => 'Catatan manual (belum diverifikasi)', 'description' => 'Entri uji yang dimasukkan melalui UI; bukan hasil sinkronisasi API.'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     $pdo = require_db();
-    $stmt = $pdo->prepare('INSERT INTO public.telemetry_logs (group_id,user_id,source,external_id,activity_timestamp,raw_delta,filtered_delta,metadata) VALUES (CAST(:gid AS uuid),CAST(:uid AS uuid),:source,NULL,CURRENT_TIMESTAMP,:raw_delta,:filtered_delta,CAST(:metadata AS jsonb))');
+    $stmt = $pdo->prepare("INSERT INTO public.telemetry_logs (group_id,user_id,source,external_id,activity_timestamp,raw_delta,filtered_delta,metadata) VALUES (CAST(:gid AS uuid),CAST(:uid AS uuid),:source,NULL,timezone('UTC', CURRENT_TIMESTAMP),:raw_delta,:filtered_delta,CAST(:metadata AS jsonb))");
     $stmt->execute(['gid' => $groupId, 'uid' => $user['id'], 'source' => $source, 'raw_delta' => $points, 'filtered_delta' => $points, 'metadata' => $metadata]);
     log_activity('Catatan telemetri uji disimpan', $title, 'success');
     flash('Catatan uji tersimpan di telemetry_logs Supabase. Ini belum berarti integrasi API aktif.');

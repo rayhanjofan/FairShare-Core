@@ -19,8 +19,12 @@ if (($_GET['export'] ?? '') === 'csv') {
     fputcsv($o, ['Jenis', 'Aktivitas', 'Detail', 'Pengguna', 'Kelompok', 'Sumber', 'Waktu', 'Status']);
     foreach ($logs as $l)
         fputcsv($o, ['Aktivitas aplikasi', $l['title'] ?? '', $l['detail'] ?? '', $l['user'] ?? '', '—', '—', $l['time'] ?? '', $l['type'] ?? '']);
-    foreach ($telemetry as $l)
-        fputcsv($o, ['Telemetry', $l['title'] ?? '', $l['detail'] ?? '', $l['user_name'] ?? '', $l['group_name'] ?? '', $l['source'] ?? '', $l['activity_timestamp'] ?? '', $l['status'] ?? '']);
+    foreach ($telemetry as $l) {
+        $wibCsv = !empty($l['activity_timestamp'])
+            ? fs_format_utc_to_jakarta((string) $l['activity_timestamp'], 'Y-m-d H:i:s', '') . ' WIB'
+            : '';
+        fputcsv($o, ['Telemetry', $l['title'] ?? '', $l['detail'] ?? '', $l['user_name'] ?? '', $l['group_name'] ?? '', $l['source'] ?? '', $wibCsv, $l['status'] ?? '']);
+    }
     fclose($o);
     exit;
 }
@@ -40,7 +44,11 @@ foreach (array_slice($logs, 0, 40) as $l)
 echo '</div></section><section class="panel"><div class="panel-heading"><div><div class="panel-title">Telemetri dari Supabase</div><div class="panel-sub">Data pada tabel telemetry_logs yang terlihat oleh akunmu</div></div><span class="counter">' . count($telemetry) . ' event</span></div>';
 if (!$telemetry)
     echo '<div class="empty-state"><b>Belum ada telemetri</b><p>Catat data uji pada halaman Kontribusi Saya atau tunggu modul integrasi resmi diaktifkan.</p></div>';
-foreach (array_slice($telemetry, 0, 20) as $l)
-    echo '<div class="audit-entry"><span class="audit-icon info">↗</span><div class="audit-copy"><b>' . e($l['title']) . '</b><p>' . e($l['group_name'] ?? 'Kelompok') . ' · ' . e(strtoupper($l['source'])) . ' · delta ' . e($l['points']) . '</p><small>' . e($l['user_name'] ?? 'Tidak diketahui') . ' · ' . e($l['activity_timestamp']) . ' · ' . e($l['status']) . '</small></div></div>';
+foreach (array_slice($telemetry, 0, 20) as $l) {
+    $wibDisplay = !empty($l['activity_timestamp'])
+        ? fs_format_utc_to_jakarta((string) $l['activity_timestamp'], 'd M Y H:i:s') . ' WIB'
+        : '—';
+    echo '<div class="audit-entry"><span class="audit-icon info">↗</span><div class="audit-copy"><b>' . e($l['title']) . '</b><p>' . e($l['group_name'] ?? 'Kelompok') . ' · ' . e(strtoupper($l['source'])) . ' · delta ' . e($l['points']) . '</p><small>' . e($l['user_name'] ?? 'Tidak diketahui') . ' · ' . e($wibDisplay) . ' · ' . e($l['status']) . '</small></div></div>';
+}
 echo '<div class="privacy-box"><b>Privasi & transparansi</b><p>Catatan uji pada halaman kontribusi bukan hasil sinkronisasi API otomatis. Integrasi hanya diaktifkan setelah izin resmi dan pemetaan identitas diuji.</p></div></section></div>';
 layout_end();

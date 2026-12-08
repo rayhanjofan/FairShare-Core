@@ -216,7 +216,7 @@ page_heading(
                             </td>
                             <td>
                                 <small class="muted">
-                                    <?= !empty($m['last_activity_at']) ? date('d M Y H:i', strtotime((string) $m['last_activity_at'])) . ' WIB' : '—' ?>
+                                    <?= !empty($m['last_activity_at']) ? e(fs_format_utc_to_jakarta((string) $m['last_activity_at'], 'd M Y H:i')) . ' WIB' : '—' ?>
                                 </small>
                             </td>
                         </tr>

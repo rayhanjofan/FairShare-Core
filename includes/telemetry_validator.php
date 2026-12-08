@@ -13,6 +13,50 @@ if (!defined('FS_VALIDATION_VERSION')) {
 }
 
 /**
+ * Normalisasi string timestamp ke UTC format 'Y-m-d H:i:s' tanpa bergantung
+ * pada PHP default timezone. Offset asli pada string (mis. +07:00 atau Z)
+ * dipertahankan saat parsing; string tanpa offset diasumsikan UTC.
+ */
+function fs_normalize_timestamp_to_utc(?string $value): ?string
+{
+    if ($value === null) {
+        return null;
+    }
+    $trimmed = trim($value);
+    if ($trimmed === '') {
+        return null;
+    }
+    try {
+        $utc = new DateTimeZone('UTC');
+        $dt = new DateTimeImmutable($trimmed, $utc);
+        return $dt->setTimezone($utc)->format('Y-m-d H:i:s');
+    } catch (Throwable) {
+        return null;
+    }
+}
+
+/**
+ * Konversi timestamp UTC (dari database) ke zona waktu tampilan Asia/Jakarta
+ * tepat satu kali, tanpa bergantung pada PHP default timezone.
+ */
+function fs_format_utc_to_jakarta(?string $value, string $format = 'd M Y H:i:s', string $emptyFallback = '—'): string
+{
+    if ($value === null) {
+        return $emptyFallback;
+    }
+    $trimmed = trim($value);
+    if ($trimmed === '') {
+        return $emptyFallback;
+    }
+    try {
+        $dt = new DateTimeImmutable($trimmed, new DateTimeZone('UTC'));
+        return $dt->setTimezone(new DateTimeZone('Asia/Jakarta'))->format($format);
+    } catch (Throwable) {
+        return $trimmed;
+    }
+}
+
+/**
  * Validasi satu event aktivitas telemetri.
  *
  * @param array $event Data event yang akan divalidasi
@@ -137,13 +181,17 @@ function fs_validate_telemetry_event(array $event, ?array $taskContext = null, ?
         return $reject('rejected', 'invalid_action', $rawDelta, 'Hanya aksi edit dan create yang dihitung.');
     }
 
-    // 12. Kriteria 10: Timestamp valid
+    // 12. Kriteria 10: Timestamp valid (parsing independen dari PHP default timezone)
     if ($timestamp === '') {
         return $reject('rejected', 'missing_timestamp', $rawDelta, 'Waktu aktivitas kosong.');
     }
 
-    $parsedTs = strtotime($timestamp);
-    if ($parsedTs === false || $parsedTs <= 0) {
+    $normalizedUtc = fs_normalize_timestamp_to_utc($timestamp);
+    if ($normalizedUtc === null) {
+        return $reject('rejected', 'invalid_timestamp', $rawDelta, 'Format waktu aktivitas tidak valid.');
+    }
+    $parsedTs = (new DateTimeImmutable($normalizedUtc, new DateTimeZone('UTC')))->getTimestamp();
+    if ($parsedTs <= 0) {
         return $reject('rejected', 'invalid_timestamp', $rawDelta, 'Format waktu aktivitas tidak valid.');
     }
 

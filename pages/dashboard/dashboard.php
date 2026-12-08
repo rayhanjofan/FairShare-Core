@@ -58,7 +58,7 @@ try {
                     g.name AS group_name,
                     tl.source,
                     LOWER(TRIM(COALESCE(tl.metadata->>'validation_status', ''))) AS val_status,
-                    (tl.activity_timestamp AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Jakarta' AS activity_wib
+                    tl.activity_timestamp::text AS activity_timestamp
                 FROM public.telemetry_logs tl
                 LEFT JOIN public.users u ON u.id = tl.user_id
                 LEFT JOIN public.tasks t ON t.id = tl.task_id
@@ -93,7 +93,7 @@ try {
                     g.name AS group_name,
                     tl.source,
                     LOWER(TRIM(COALESCE(tl.metadata->>'validation_status', ''))) AS val_status,
-                    (tl.activity_timestamp AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Jakarta' AS activity_wib
+                    tl.activity_timestamp::text AS activity_timestamp
                 FROM public.telemetry_logs tl
                 LEFT JOIN public.users u ON u.id = tl.user_id
                 LEFT JOIN public.tasks t ON t.id = tl.task_id
@@ -129,8 +129,8 @@ try {
         };
         $taskLabel = !empty($row['task_title']) ? ' · Tugas: ' . $row['task_title'] : '';
         $groupLabel = !empty($row['group_name']) ? ' · ' . $row['group_name'] : '';
-        $timeFormatted = !empty($row['activity_wib'])
-            ? date('d M Y H:i', strtotime((string) $row['activity_wib'])) . ' WIB'
+        $timeFormatted = !empty($row['activity_timestamp'])
+            ? fs_format_utc_to_jakarta((string) $row['activity_timestamp'], 'd M Y H:i') . ' WIB'
             : '—';
 
         $recent[] = [

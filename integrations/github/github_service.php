@@ -860,8 +860,12 @@ function fs_github_ingest_commits(
         if ($sha === '' || !preg_match('/^[0-9a-f]{7,64}$/', $sha)) {
             continue;
         }
-        $timestamp = trim((string) ($commit['timestamp'] ?? ''));
-        if ($timestamp === '') {
+        $rawTimestamp = trim((string) ($commit['timestamp'] ?? ''));
+        if ($rawTimestamp === '') {
+            continue;
+        }
+        $timestamp = fs_normalize_timestamp_to_utc($rawTimestamp);
+        if ($timestamp === null) {
             continue;
         }
         $authorGithubId = $commit['author_github_id'] ?? null;
@@ -955,12 +959,16 @@ function fs_github_insert_telemetry_row(PDO $pdo, array $row): int
         WHERE task_id IS NOT NULL AND external_id IS NOT NULL
         DO NOTHING
     SQL);
+    $normalizedTimestamp = fs_normalize_timestamp_to_utc((string) ($row['activity_timestamp'] ?? ''));
+    if ($normalizedTimestamp === null) {
+        throw new InvalidArgumentException('Timestamp aktivitas GitHub tidak valid.');
+    }
     $stmt->execute([
         'task_id' => $row['task_id'],
         'group_id' => $row['group_id'],
         'user_id' => $row['user_id'],
         'external_id' => $row['external_id'],
-        'activity_timestamp' => $row['activity_timestamp'],
+        'activity_timestamp' => $normalizedTimestamp,
         'raw_delta' => $row['raw_delta'],
         'filtered_delta' => $row['filtered_delta'],
         'metadata' => json_encode($row['metadata'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
@@ -1140,9 +1148,14 @@ function fs_github_sync_task(string $taskId, ?PDO $pdo = null, ?callable $transp
         $tokenInfo = fs_github_create_installation_token((int) $repoRow['github_installation_id'], $appConfig, $transport);
         $token = $tokenInfo['token'];
         $overlap = max(0, (int) ($repoRow['overlap_window_seconds'] ?? 86400));
-        $baseTs = !empty($repoRow['last_successful_sync_at'])
-            ? max(0, (int) strtotime((string) $repoRow['last_successful_sync_at']) - $overlap)
-            : max(0, (int) strtotime((string) $repoRow['sync_from']) - $overlap);
+        $baseRef = !empty($repoRow['last_successful_sync_at'])
+            ? (string) $repoRow['last_successful_sync_at']
+            : (string) $repoRow['sync_from'];
+        $baseUtc = fs_normalize_timestamp_to_utc($baseRef);
+        $baseEpoch = $baseUtc !== null
+            ? (new DateTimeImmutable($baseUtc, new DateTimeZone('UTC')))->getTimestamp()
+            : 0;
+        $baseTs = max(0, $baseEpoch - $overlap);
         $sinceIso = gmdate('Y-m-d\TH:i:s\Z', $baseTs);
 
         try {

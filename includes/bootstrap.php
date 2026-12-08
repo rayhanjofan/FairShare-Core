@@ -837,7 +837,10 @@ function all_telemetry(?string $userId = null, ?array $groupIds = null): array
         if (!is_array($metadata)) {
             $metadata = [];
         }
-        $date = substr((string) $r['activity_timestamp'], 0, 10);
+        $date = fs_format_utc_to_jakarta((string) $r['activity_timestamp'], 'Y-m-d', '');
+        if ($date === '') {
+            $date = substr((string) $r['activity_timestamp'], 0, 10);
+        }
         $valStatus = strtolower(trim((string) ($metadata['validation_status'] ?? '')));
         $entryMode = (string) ($metadata['entry_mode'] ?? '');
         $valReason = $metadata['validation_reason'] ?? null;

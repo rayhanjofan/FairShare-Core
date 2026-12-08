@@ -186,16 +186,7 @@ if ($taskSummary) {
 }
 
 $formatUtcToLocal = static function (?string $value, string $format = 'd M Y H:i:s'): string {
-    if ($value === null || trim($value) === '') {
-        return 'Belum pernah';
-    }
-    try {
-        return (new DateTimeImmutable($value, new DateTimeZone('UTC')))
-            ->setTimezone(new DateTimeZone('Asia/Jakarta'))
-            ->format($format);
-    } catch (Throwable) {
-        return $value;
-    }
+    return fs_format_utc_to_jakarta($value, $format, 'Belum pernah');
 };
 
 $syncLabels = [
