@@ -4,6 +4,10 @@ declare(strict_types=1);
 require_once dirname(__DIR__, 2) . '/includes/bootstrap.php';
 require_once dirname(__DIR__, 2) . '/includes/validation_v2.php';
 
+if (!defined('FS_GOOGLE_ACTIVITY_OVERLAP_SECONDS')) {
+    define('FS_GOOGLE_ACTIVITY_OVERLAP_SECONDS', 300);
+}
+
 /** Exception class for structured Google API HTTP responses */
 class FsGoogleApiException extends RuntimeException
 {
@@ -495,9 +499,9 @@ function fs_google_verify_document(string $accessToken, string $fileId): array
  * For initial sync ($since is null or empty):
  * - Omits 'filter' property completely so the entire document history is fetched.
  * For incremental sync ($since is provided):
- * - Includes 'filter' with time >= ($since - 120 seconds) for safe overlap.
+ * - Includes 'filter' with time >= ($since - 300 seconds) in UTC for safe overlap.
  */
-function fs_google_build_activity_request(string $fileId, ?string $since = null): array
+function fs_google_build_activity_request(string $fileId, ?string $since = null, int $overlapSeconds = FS_GOOGLE_ACTIVITY_OVERLAP_SECONDS): array
 {
     $request = [
         'itemName' => 'items/' . $fileId,
@@ -506,9 +510,11 @@ function fs_google_build_activity_request(string $fileId, ?string $since = null)
     ];
 
     if ($since !== null && trim($since) !== '') {
-        $timestamp = strtotime($since . ' UTC');
-        if ($timestamp) {
-            $filterTime = gmdate('Y-m-d\TH:i:s\Z', max(0, $timestamp - 120));
+        $utcSince = fs_normalize_timestamp_to_utc($since);
+        if ($utcSince !== null) {
+            $timestamp = (new DateTimeImmutable($utcSince, new DateTimeZone('UTC')))->getTimestamp();
+            $overlap = max(0, $overlapSeconds);
+            $filterTime = gmdate('Y-m-d\TH:i:s\Z', max(0, $timestamp - $overlap));
             $request['filter'] = 'time >= "' . $filterTime . '"';
         }
     }
@@ -516,14 +522,20 @@ function fs_google_build_activity_request(string $fileId, ?string $since = null)
     return $request;
 }
 
-function fs_google_query_activity(string $accessToken, string $fileId, ?string $since = null): array
+/**
+ * Query Drive Activity API across all pages and return both activities and pages_fetched.
+ *
+ * @return array{activities: array<int, array<string, mixed>>, pages_fetched: int}
+ */
+function fs_google_query_activity_with_stats(string $accessToken, string $fileId, ?string $since = null, ?callable $httpTransport = null): array
 {
     $request = fs_google_build_activity_request($fileId, $since);
     $all = [];
     $pageCount = 0;
+    $transport = $httpTransport ?? static fn(string $method, string $url, array $headers, string $body): array => fs_google_http_json($method, $url, $headers, $body);
     do {
         try {
-            $response = fs_google_http_json('POST', 'https://driveactivity.googleapis.com/v2/activity:query', [
+            $response = $transport('POST', 'https://driveactivity.googleapis.com/v2/activity:query', [
                 'Authorization' => 'Bearer ' . $accessToken,
                 'Content-Type' => 'application/json',
                 'Accept' => 'application/json',
@@ -560,7 +572,27 @@ function fs_google_query_activity(string $accessToken, string $fileId, ?string $
     if ($request['pageToken'] !== '') {
         throw new RuntimeException('Riwayat dokumen sangat besar. Sinkronisasi dibatasi per batch; coba ulangi beberapa saat lagi.');
     }
-    return $all;
+    return [
+        'activities' => $all,
+        'pages_fetched' => $pageCount,
+    ];
+}
+
+function fs_google_query_activity(string $accessToken, string $fileId, ?string $since = null, ?callable $httpTransport = null): array
+{
+    return fs_google_query_activity_with_stats($accessToken, $fileId, $since, $httpTransport)['activities'];
+}
+
+/** Count raw Action entries present inside a DriveActivity item without double-counting. */
+function fs_google_count_activity_actions(array $activity): int
+{
+    if (isset($activity['actions']) && is_array($activity['actions']) && $activity['actions'] !== []) {
+        return count($activity['actions']);
+    }
+    if (!empty($activity['primaryActionDetail']) && is_array($activity['primaryActionDetail'])) {
+        return 1;
+    }
+    return 0;
 }
 
 function fs_google_time_from_activity(array $value): ?string
@@ -708,6 +740,228 @@ function fs_google_filter_activity_actions(array $activity): array
 }
 
 /**
+ * Proses dan simpan aktivitas DriveActivity untuk satu anggota serta kembalikan counter diagnostik.
+ *
+ * @param array<int, array<string, mixed>> $activities
+ * @param array<int, array<string, mixed>> $existingV2Rows
+ * @return array{
+ *     received_activities: int,
+ *     received_actions: int,
+ *     parsed_events: int,
+ *     rejected_v1: int,
+ *     pending_v1: int,
+ *     insert_attempts: int,
+ *     inserted: int,
+ *     skipped_duplicates: int
+ * }
+ */
+function fs_google_ingest_member_activities(
+    array $activities,
+    array $taskContext,
+    string $memberId,
+    ?PDO $pdo = null,
+    array $existingV2Rows = [],
+    ?callable $validator = null,
+    ?callable $inserter = null
+): array {
+    $taskId = (string) ($taskContext['task_id'] ?? '');
+    $groupId = (string) ($taskContext['group_id'] ?? '');
+    $resourceId = (string) ($taskContext['external_resource_id'] ?? '');
+
+    $validateFn = $validator ?? static fn(array $event, array $ctx): array => fs_validate_telemetry_event($event, $ctx, $pdo);
+
+    $memberPrepared = [];
+    $v2Inputs = [];
+    $seenExternalIds = [];
+
+    foreach ($existingV2Rows as $exRow) {
+        $exId = (string) ($exRow['external_id'] ?? '');
+        if ($exId === '') {
+            continue;
+        }
+        $seenExternalIds[$exId] = true;
+        $v2Inputs[] = [
+            'source' => 'gdocs',
+            'external_id' => $exId,
+            'task_id' => $taskId,
+            'user_id' => $memberId,
+            'document_id' => (string) (($exRow['document_id'] ?? '') !== '' ? $exRow['document_id'] : $resourceId),
+            'activity_timestamp' => (string) ($exRow['activity_timestamp'] ?? ''),
+            'is_persisted_v2' => true,
+            'persisted_shadow_status' => (string) ($exRow['v2_shadow_status'] ?? ''),
+            'persisted_session_id' => isset($exRow['v2_session_id']) && $exRow['v2_session_id'] !== null ? (string) $exRow['v2_session_id'] : null,
+            'v1_validation' => ['is_valid' => true, 'validation_status' => 'valid'],
+        ];
+    }
+
+    $receivedActivities = count($activities);
+    $receivedActions = 0;
+    $parsedEvents = 0;
+    $rejectedV1 = 0;
+    $pendingV1 = 0;
+
+    foreach ($activities as $activity) {
+        if (!is_array($activity)) {
+            continue;
+        }
+        $receivedActions += fs_google_count_activity_actions($activity);
+        $candidates = fs_google_filter_activity_actions($activity);
+        foreach ($candidates as $candidate) {
+            if (!$candidate['is_current_user']) {
+                continue;
+            }
+            $parsedEvents++;
+            $actionIndex = $candidate['action_index'];
+            $action = $candidate['action'];
+            $actionType = $candidate['action_type'];
+            $activityTime = $candidate['activity_time'];
+            $targetTitle = $candidate['target_title'];
+            $personName = $candidate['person_name'];
+            $externalId = fs_google_event_external_id(
+                $taskId,
+                $memberId,
+                $resourceId,
+                $activity,
+                $action,
+                (int) $actionIndex
+            );
+
+            $eventData = [
+                'source' => 'gdocs',
+                'task_id' => $taskId,
+                'group_id' => $groupId,
+                'user_id' => $memberId,
+                'action_type' => $actionType,
+                'external_id' => $externalId,
+                'document_id' => $resourceId,
+                'activity_timestamp' => $activityTime,
+                'actor_attributed' => true,
+                'attribution_method' => 'oauth_is_current_user',
+                'is_current_user' => true,
+                'raw_delta' => 1.0,
+            ];
+            $validation = $validateFn($eventData, $taskContext);
+            $v1Status = strtolower(trim((string) ($validation['validation_status'] ?? '')));
+            if ($v1Status === 'rejected') {
+                $rejectedV1++;
+            } elseif ($v1Status === 'pending') {
+                $pendingV1++;
+            }
+
+            $metadata = [
+                'provider' => 'google_drive_activity',
+                'event_type' => $actionType,
+                'document_id' => $resourceId,
+                'document_title' => $targetTitle,
+                'actor_person_name' => $personName,
+                'actor_attributed' => true,
+                'attribution_method' => 'oauth_is_current_user',
+                'validation_status' => $validation['validation_status'],
+                'validation_reason' => $validation['validation_reason'],
+                'reason_description' => $validation['reason_description'] ?? null,
+                'validation_version' => $validation['validation_version'],
+                'validated_at' => $validation['validated_at'],
+                'description' => 'Aktivitas ' . $actionType . ' (' . ($validation['is_valid'] ? 'valid' : 'tidak lolos validasi') . ') teramati melalui Google Drive Activity API.',
+                'activity_concept' => 'Detected Activity Event',
+            ];
+
+            $memberPrepared[] = [
+                'external_id' => $externalId,
+                'activity_time' => $activityTime,
+                'validation' => $validation,
+                'metadata' => $metadata,
+            ];
+            if (!isset($seenExternalIds[$externalId])) {
+                $seenExternalIds[$externalId] = true;
+                $v2Inputs[] = [
+                    'source' => 'gdocs',
+                    'external_id' => $externalId,
+                    'task_id' => $taskId,
+                    'user_id' => $memberId,
+                    'document_id' => $resourceId,
+                    'activity_timestamp' => $activityTime,
+                    'v1_validation' => $validation,
+                ];
+            }
+        }
+    }
+
+    $v2Map = $v2Inputs !== [] ? fs_v2_evaluate_batch($v2Inputs) : [];
+
+    if ($inserter === null) {
+        if ($pdo === null) {
+            throw new RuntimeException('Koneksi database tidak tersedia untuk menyimpan aktivitas Google Docs.');
+        }
+        $insertStmt = $pdo->prepare("
+            INSERT INTO public.telemetry_logs (
+                task_id, group_id, user_id, source, external_id,
+                activity_timestamp, raw_delta, filtered_delta, metadata, created_at
+            ) VALUES (
+                CAST(:task_id AS UUID), CAST(:group_id AS UUID), CAST(:user_id AS UUID),
+                'gdocs', :external_id, :activity_timestamp,
+                :raw_delta, :filtered_delta, CAST(:metadata AS JSONB), CURRENT_TIMESTAMP
+            ) ON CONFLICT (task_id, source, external_id)
+            WHERE task_id IS NOT NULL
+              AND external_id IS NOT NULL
+            DO NOTHING
+        ");
+        $inserter = static function (array $row) use ($insertStmt): int {
+            $insertStmt->execute([
+                'task_id' => $row['task_id'],
+                'group_id' => $row['group_id'],
+                'user_id' => $row['user_id'],
+                'external_id' => $row['external_id'],
+                'activity_timestamp' => $row['activity_timestamp'],
+                'raw_delta' => $row['raw_delta'],
+                'filtered_delta' => $row['filtered_delta'],
+                'metadata' => json_encode($row['metadata'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+            ]);
+            return (int) $insertStmt->rowCount();
+        };
+    }
+
+    $insertAttempts = 0;
+    $inserted = 0;
+    $skippedDuplicates = 0;
+
+    foreach ($memberPrepared as $prep) {
+        $extId = $prep['external_id'];
+        $metadata = $prep['metadata'];
+        if (isset($v2Map[$extId])) {
+            $metadata['_fairshare_validation_v2'] = $v2Map[$extId];
+        }
+        $validation = $prep['validation'];
+        $insertAttempts++;
+        $rowCount = (int) $inserter([
+            'task_id' => $taskId,
+            'group_id' => $groupId,
+            'user_id' => $memberId,
+            'external_id' => $extId,
+            'activity_timestamp' => $prep['activity_time'],
+            'raw_delta' => $validation['raw_delta'],
+            'filtered_delta' => $validation['filtered_delta'],
+            'metadata' => $metadata,
+        ]);
+        if ($rowCount > 0) {
+            $inserted += $rowCount;
+        } else {
+            $skippedDuplicates++;
+        }
+    }
+
+    return [
+        'received_activities' => $receivedActivities,
+        'received_actions' => $receivedActions,
+        'parsed_events' => $parsedEvents,
+        'rejected_v1' => $rejectedV1,
+        'pending_v1' => $pendingV1,
+        'insert_attempts' => $insertAttempts,
+        'inserted' => $inserted,
+        'skipped_duplicates' => $skippedDuplicates,
+    ];
+}
+
+/**
  * Query each connected member's view of a task document. Only actions marked
  * isCurrentUser=true are attributed to that member. Events are strictly validated
  * through FairShare's 14 validation criteria (producing raw_delta=1.0 and filtered_delta=1.0 when valid).
@@ -761,7 +1015,15 @@ function fs_google_sync_task(string $taskId): array
         $state = [];
     }
 
+    $receivedActivities = 0;
+    $receivedActions = 0;
+    $parsedEvents = 0;
+    $rejectedV1 = 0;
+    $pendingV1 = 0;
+    $insertAttempts = 0;
     $inserted = 0;
+    $skippedDuplicates = 0;
+    $pagesFetched = 0;
     // checkedAccounts counts members whose API activity query completed successfully.
     $checkedAccounts = 0;
     $skippedAccounts = 0;
@@ -790,10 +1052,8 @@ function fs_google_sync_task(string $taskId): array
             $since = isset($state[(string) $memberId]) && trim((string) $state[(string) $memberId]) !== ''
                 ? (string) $state[(string) $memberId]
                 : null;
-            $activities = fs_google_query_activity($accessToken, (string) $task['external_resource_id'], $since);
-            $memberPrepared = [];
-            $v2Inputs = [];
-            $seenExternalIds = [];
+            $queryResult = fs_google_query_activity_with_stats($accessToken, (string) $task['external_resource_id'], $since);
+            unset($accessToken);
 
             // Muat hanya event gdocs yang sudah dievaluasi V2 (bukan record historis V1) beserta status & session_id-nya
             $existingStmt = $pdo->prepare("
@@ -813,139 +1073,26 @@ function fs_google_sync_task(string $taskId): array
                   AND LOWER(TRIM(COALESCE(metadata->>'validation_status', ''))) IN ('valid', 'verified', 'terverifikasi')
             ");
             $existingStmt->execute(['task_id' => $taskId, 'user_id' => (string) $memberId]);
-            foreach ($existingStmt->fetchAll(PDO::FETCH_ASSOC) as $exRow) {
-                $exId = (string) ($exRow['external_id'] ?? '');
-                if ($exId === '') {
-                    continue;
-                }
-                $seenExternalIds[$exId] = true;
-                $v2Inputs[] = [
-                    'source' => 'gdocs',
-                    'external_id' => $exId,
-                    'task_id' => $taskId,
-                    'user_id' => (string) $memberId,
-                    'document_id' => (string) ($exRow['document_id'] ?: $task['external_resource_id']),
-                    'activity_timestamp' => (string) $exRow['activity_timestamp'],
-                    'is_persisted_v2' => true,
-                    'persisted_shadow_status' => (string) ($exRow['v2_shadow_status'] ?? ''),
-                    'persisted_session_id' => $exRow['v2_session_id'] !== null ? (string) $exRow['v2_session_id'] : null,
-                    'v1_validation' => ['is_valid' => true, 'validation_status' => 'valid'],
-                ];
-            }
+            $existingV2Rows = $existingStmt->fetchAll(PDO::FETCH_ASSOC);
 
-            foreach ($activities as $activity) {
-                $candidates = fs_google_filter_activity_actions($activity);
-                foreach ($candidates as $candidate) {
-                    if (!$candidate['is_current_user']) {
-                        continue;
-                    }
-                    $actionIndex = $candidate['action_index'];
-                    $action = $candidate['action'];
-                    $actionType = $candidate['action_type'];
-                    $activityTime = $candidate['activity_time'];
-                    $targetTitle = $candidate['target_title'];
-                    $personName = $candidate['person_name'];
-                    // Include DriveActivity parent context. Action frequently omits
-                    // inherited actor/target/timestamp fields, so Action-only hashes
-                    // would collapse separate edits with identical detail payloads.
-                    $externalId = fs_google_event_external_id(
-                        $taskId,
-                        (string) $memberId,
-                        (string) $task['external_resource_id'],
-                        $activity,
-                        $action,
-                        (int) $actionIndex
-                    );
+            $memberStats = fs_google_ingest_member_activities(
+                $queryResult['activities'],
+                $taskContext,
+                (string) $memberId,
+                $pdo,
+                $existingV2Rows
+            );
 
-                    // Jalankan validasi event secara komprehensif (V1)
-                    $eventData = [
-                        'source' => 'gdocs',
-                        'task_id' => $taskId,
-                        'group_id' => $task['group_id'],
-                        'user_id' => (string) $memberId,
-                        'action_type' => $actionType,
-                        'external_id' => $externalId,
-                        'document_id' => (string) $task['external_resource_id'],
-                        'activity_timestamp' => $activityTime,
-                        'actor_attributed' => true,
-                        'attribution_method' => 'oauth_is_current_user',
-                        'is_current_user' => true,
-                        'raw_delta' => 1.0,
-                    ];
-                    $validation = fs_validate_telemetry_event($eventData, $taskContext, $pdo);
+            $pagesFetched += (int) $queryResult['pages_fetched'];
+            $receivedActivities += $memberStats['received_activities'];
+            $receivedActions += $memberStats['received_actions'];
+            $parsedEvents += $memberStats['parsed_events'];
+            $rejectedV1 += $memberStats['rejected_v1'];
+            $pendingV1 += $memberStats['pending_v1'];
+            $insertAttempts += $memberStats['insert_attempts'];
+            $inserted += $memberStats['inserted'];
+            $skippedDuplicates += $memberStats['skipped_duplicates'];
 
-                    $metadata = [
-                        'provider' => 'google_drive_activity',
-                        'event_type' => $actionType,
-                        'document_id' => $task['external_resource_id'],
-                        'document_title' => $targetTitle,
-                        'actor_person_name' => $personName,
-                        'actor_attributed' => true,
-                        'attribution_method' => 'oauth_is_current_user',
-                        'validation_status' => $validation['validation_status'],
-                        'validation_reason' => $validation['validation_reason'],
-                        'reason_description' => $validation['reason_description'] ?? null,
-                        'validation_version' => $validation['validation_version'],
-                        'validated_at' => $validation['validated_at'],
-                        'description' => 'Aktivitas ' . $actionType . ' (' . ($validation['is_valid'] ? 'valid' : 'tidak lolos validasi') . ') teramati melalui Google Drive Activity API.',
-                        'activity_concept' => 'Detected Activity Event',
-                    ];
-
-                    $memberPrepared[] = [
-                        'external_id' => $externalId,
-                        'activity_time' => $activityTime,
-                        'validation' => $validation,
-                        'metadata' => $metadata,
-                    ];
-                    if (!isset($seenExternalIds[$externalId])) {
-                        $seenExternalIds[$externalId] = true;
-                        $v2Inputs[] = [
-                            'source' => 'gdocs',
-                            'external_id' => $externalId,
-                            'task_id' => $taskId,
-                            'user_id' => (string) $memberId,
-                            'document_id' => (string) $task['external_resource_id'],
-                            'activity_timestamp' => $activityTime,
-                            'v1_validation' => $validation,
-                        ];
-                    }
-                }
-            }
-
-            $v2Map = $v2Inputs !== [] ? fs_v2_evaluate_batch($v2Inputs) : [];
-            $insert = $pdo->prepare("
-                INSERT INTO public.telemetry_logs (
-                    task_id, group_id, user_id, source, external_id,
-                    activity_timestamp, raw_delta, filtered_delta, metadata, created_at
-                ) VALUES (
-                    CAST(:task_id AS UUID), CAST(:group_id AS UUID), CAST(:user_id AS UUID),
-                    'gdocs', :external_id, :activity_timestamp,
-                    :raw_delta, :filtered_delta, CAST(:metadata AS JSONB), CURRENT_TIMESTAMP
-                ) ON CONFLICT (task_id, source, external_id)
-                WHERE task_id IS NOT NULL
-                  AND external_id IS NOT NULL
-                DO NOTHING
-            ");
-
-            foreach ($memberPrepared as $prep) {
-                $extId = $prep['external_id'];
-                $metadata = $prep['metadata'];
-                if (isset($v2Map[$extId])) {
-                    $metadata['_fairshare_validation_v2'] = $v2Map[$extId];
-                }
-                $validation = $prep['validation'];
-                $insert->execute([
-                    'task_id' => $taskId,
-                    'group_id' => $task['group_id'],
-                    'user_id' => $memberId,
-                    'external_id' => $extId,
-                    'activity_timestamp' => $prep['activity_time'],
-                    'raw_delta' => $validation['raw_delta'],
-                    'filtered_delta' => $validation['filtered_delta'],
-                    'metadata' => json_encode($metadata, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
-                ]);
-                $inserted += $insert->rowCount();
-            }
             // Advance cursor only after all pagination and activity processing succeed for this member
             $state[(string) $memberId] = $syncStartedAt;
             $checkedAccounts++;
@@ -989,8 +1136,18 @@ function fs_google_sync_task(string $taskId): array
         'sync_error' => $syncError,
         'task_id' => $taskId,
     ]);
-    return [
+    $diagnostics = [
+        'received_activities' => $receivedActivities,
+        'received_actions' => $receivedActions,
+        'parsed_events' => $parsedEvents,
+        'rejected_v1' => $rejectedV1,
+        'pending_v1' => $pendingV1,
+        'insert_attempts' => $insertAttempts,
         'inserted' => $inserted,
+        'skipped_duplicates' => $skippedDuplicates,
+        'pages_fetched' => $pagesFetched,
+    ];
+    return $diagnostics + [
         'checked_accounts' => $checkedAccounts,
         'connected_accounts' => $connectedAccounts,
         'skipped_accounts' => $skippedAccounts,
@@ -998,5 +1155,6 @@ function fs_google_sync_task(string $taskId): array
         'missing_scope_accounts' => $missingScopeAccounts,
         'errors' => $errors,
         'status' => $status,
+        'diagnostics' => $diagnostics,
     ];
 }

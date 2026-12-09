@@ -300,17 +300,17 @@ try {
 }
 
 // -------------------------------------------------------------------------
-// SKENARIO 8: Cursor sudah ada -> Incremental filter tetap berjalan (120s overlap)
+// SKENARIO 8: Cursor sudah ada -> Incremental filter tetap berjalan (300s overlap)
 // -------------------------------------------------------------------------
 echo "\n--- Skenario 8: Cursor sudah ada -> Incremental filter berjalan ---\n";
 $savedCursor = '2026-11-25 17:22:07';
 $reqIncremental = fs_google_build_activity_request($fileId, $savedCursor);
 
 assert_sync_test('Incremental sync request menyertakan properti filter', isset($reqIncremental['filter']));
-// 17:22:07 UTC - 120 detik = 17:20:07 UTC
+// 17:22:07 UTC - 300 detik = 17:17:07 UTC
 assert_sync_test(
-    'Filter waktu memiliki batas mundur 120 detik yang tepat',
-    $reqIncremental['filter'] === 'time >= "2026-11-25T17:20:07Z"',
+    'Filter waktu memiliki batas mundur 300 detik yang tepat',
+    $reqIncremental['filter'] === 'time >= "2026-11-25T17:17:07Z"',
     'Filter: ' . ($reqIncremental['filter'] ?? 'null')
 );
 
@@ -337,7 +337,7 @@ $sinceAhmad = isset($simulatedState[$memberAhmad]) && trim((string) $simulatedSt
 $reqRayhan = fs_google_build_activity_request($fileId, $sinceRayhan);
 $reqAhmad = fs_google_build_activity_request($fileId, $sinceAhmad);
 
-assert_sync_test('Anggota dengan cursor (Rayhan) menjalankan incremental sync berfilter', isset($reqRayhan['filter']) && str_contains($reqRayhan['filter'], '2026-11-25T17:20:07Z'));
+assert_sync_test('Anggota dengan cursor (Rayhan) menjalankan incremental sync berfilter', isset($reqRayhan['filter']) && str_contains($reqRayhan['filter'], '2026-11-25T17:17:07Z'));
 assert_sync_test('Anggota tanpa cursor (Ahmad) menjalankan initial sync tanpa filter', !isset($reqAhmad['filter']));
 
 // Simulasi update cursor setelah Ahmad selesai sync
