@@ -14,3 +14,6 @@
 # Local runtime activity logs
 /data/activity.json
 /storage/logs/activity.json
+
+# OpenSSL random seed
+.rnd
