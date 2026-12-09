@@ -169,27 +169,27 @@ page_heading(
 
 <!-- PANEL PERBANDINGAN KONTRIBUSI KELOMPOK -->
 <?php if ($groups): ?>
-    <section class="panel" style="margin-bottom:24px;">
+    <section class="panel contrib-comparison-panel" style="margin-bottom:24px;">
         <div class="panel-heading">
             <div>
                 <div class="panel-title">Perbandingan Kontribusi Anggota Kelompok</div>
                 <div class="panel-sub">Distribusi kontribusi relatif seluruh anggota berdasarkan tugas berbobot kelompok.</div>
             </div>
-            <span class="counter"><?= count($groups) ?> kelompok aktif</span>
+            <span class="pill purple contrib-count-badge"><?= count($groups) ?> kelompok aktif</span>
         </div>
 
-        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap:20px; padding:8px 0;">
+        <div class="contrib-groups-grid">
             <?php foreach ($groups as $grp): ?>
                 <?php
                 $gid = (string) $grp['id'];
                 $gWei = fs_calculate_group_wei($gid);
                 $hasData = $gWei['has_sufficient_data'];
                 ?>
-                <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:16px;">
-                    <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:12px;">
+                <div class="contrib-group-box">
+                    <div class="contrib-group-head">
                         <div>
-                            <b style="font-size:14px; color:#1e293b;"><?= e($grp['name']) ?></b>
-                            <div style="font-size:11px; color:#64748b; margin-top:2px;">
+                            <b class="contrib-group-name"><?= e($grp['name']) ?></b>
+                            <div class="contrib-group-meta">
                                 <?= $gWei['valid_tasks_count'] ?> tugas aktif dinilai (Total bobot: <?= $gWei['total_evaluated_weight'] ?>)
                             </div>
                         </div>
@@ -199,34 +199,34 @@ page_heading(
                     </div>
 
                     <?php if (!$hasData): ?>
-                        <div style="padding:14px; text-align:center; background:#fff; border-radius:8px; border:1px dashed #cbd5e1; font-size:12px; color:#64748b;">
+                        <div class="contrib-empty-box">
                             Belum ada aktivitas Google Docs tervalidasi pada tugas kelompok ini.
                         </div>
                     <?php else: ?>
-                        <div style="display:flex; flex-direction:column; gap:10px;">
+                        <div class="contrib-members-list">
                             <?php foreach ($gWei['members'] as $mUid => $mInfo): ?>
                                 <?php
                                 $isMe = ($mUid === $userId);
                                 $weiPct = $mInfo['wei_percent'] !== null ? round((float) $mInfo['wei_percent'], 1) : 0.0;
                                 ?>
-                                <div style="background:#fff; border:1px solid <?= $isMe ? '#818cf8' : '#e2e8f0' ?>; border-radius:8px; padding:10px 12px; <?= $isMe ? 'box-shadow:0 1px 3px rgba(99,102,241,0.1);' : '' ?>">
-                                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-                                        <div>
-                                            <b style="font-size:12px; color:<?= $isMe ? '#4338ca' : '#1e293b' ?>;">
+                                <div class="contrib-member-row<?= $isMe ? ' is-me' : '' ?>">
+                                    <div class="contrib-member-top">
+                                        <div class="contrib-member-identity">
+                                            <b class="contrib-member-name">
                                                 <?= e($mInfo['name']) ?> <?= $isMe ? '(Saya)' : '' ?>
                                             </b>
-                                            <span style="font-size:10px; color:#64748b; margin-left:4px;">
+                                            <span class="contrib-member-role">
                                                 <?= $mInfo['role_in_group'] === 'ketua' ? '👑 PM' : 'Anggota' ?>
                                             </span>
                                         </div>
-                                        <b style="font-size:13px; color:<?= $isMe ? '#4338ca' : '#0f172a' ?>;">
+                                        <b class="contrib-member-wei">
                                             <?= number_format($weiPct, 1) ?>%
                                         </b>
                                     </div>
-                                    <div class="mini-progress" style="height:6px; background:#e2e8f0;">
+                                    <div class="mini-progress contrib-member-progress">
                                         <span style="width:<?= min(100, $weiPct) ?>%; background:<?= $isMe ? '#6366f1' : '#10b981' ?>;"></span>
                                     </div>
-                                    <div style="display:flex; justify-content:space-between; margin-top:4px; font-size:10px; color:#64748b;">
+                                    <div class="contrib-member-metrics">
                                         <span>Filtered: <b><?= number_format($mInfo['filtered_delta_total'], 1) ?></b></span>
                                         <span>Raw: <b><?= number_format($mInfo['raw_delta_total'], 1) ?></b></span>
                                         <span>Valid: <b><?= $mInfo['valid_events_count'] ?></b> event</span>
@@ -295,10 +295,10 @@ page_heading(
                             <td>
                                 <div class="table-main">
                                     <span class="table-icon">◈</span>
-                                    <div>
-                                        <b><?= e($i['title']) ?></b>
+                                    <div class="telemetry-activity-text">
+                                        <b class="telemetry-activity-title"><?= e($i['title']) ?></b>
                                         <?php if (!empty($i['detail'])): ?>
-                                            <div style="font-size:11px; color:#64748b; margin-top:2px;"><?= e($i['detail']) ?></div>
+                                            <div class="telemetry-activity-desc"><?= e($i['detail']) ?></div>
                                         <?php endif; ?>
                                     </div>
                                 </div>
@@ -375,8 +375,9 @@ page_heading(
     <?php endif; ?>
 </section>
 
-<div style="margin-top:20px; padding:14px 18px; background:#f8fafc; border-radius:10px; border:1px solid #e2e8f0; font-size:12px; color:#475569; line-height:1.6;">
-    ⚖ <b>Batasan Penilaian FairShare:</b> Weighted Effort Index (WEI) adalah indikator proporsi kontribusi aktivitas kolaboratif yang berhasil dikumpulkan dan divalidasi FairShare, bukan ukuran mutlak kualitas pekerjaan maupun nilai akademik otomatis mahasiswa.
+<div class="factor-callout wei-disclaimer-callout">
+    <span class="wei-disclaimer-icon" aria-hidden="true">⚖</span>
+    <p><b>Batasan Penilaian FairShare:</b> Weighted Effort Index (WEI) adalah indikator proporsi kontribusi aktivitas kolaboratif yang berhasil dikumpulkan dan divalidasi FairShare, bukan ukuran mutlak kualitas pekerjaan maupun nilai akademik otomatis mahasiswa.</p>
 </div>
 
 <?php layout_end(); ?>

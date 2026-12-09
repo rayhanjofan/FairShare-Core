@@ -388,14 +388,14 @@ $inProgCount = count(array_filter($allUserTasks, fn($t) => ($t['status_db'] ?? '
     </article>
 </div>
 
-<div class="kanban-filter">
+<nav class="kanban-filter" aria-label="Filter status tugas">
     <span class="filter-caption">FILTER STATUS</span>
-    <a class="<?= $filterStatus === '' ? 'active' : '' ?>" href="tasks.php<?= $requestedGroup ? '?group=' . urlencode($requestedGroup) : '' ?>">Semua</a>
-    <a class="<?= $filterStatus === 'Belum dikerjakan' ? 'active' : '' ?>" href="tasks.php?status=Belum%20dikerjakan<?= $requestedGroup ? '&group=' . urlencode($requestedGroup) : '' ?>">Belum dikerjakan</a>
-    <a class="<?= $filterStatus === 'Dikerjakan' ? 'active' : '' ?>" href="tasks.php?status=Dikerjakan<?= $requestedGroup ? '&group=' . urlencode($requestedGroup) : '' ?>">Dikerjakan</a>
-    <a class="<?= $filterStatus === 'Review' ? 'active' : '' ?>" href="tasks.php?status=Review<?= $requestedGroup ? '&group=' . urlencode($requestedGroup) : '' ?>">Review</a>
-    <a class="<?= $filterStatus === 'Selesai' ? 'active' : '' ?>" href="tasks.php?status=Selesai<?= $requestedGroup ? '&group=' . urlencode($requestedGroup) : '' ?>">Selesai</a>
-</div>
+    <a class="<?= $filterStatus === '' ? 'active' : '' ?>" <?= $filterStatus === '' ? 'aria-current="page"' : '' ?> href="tasks.php<?= $requestedGroup ? '?group=' . urlencode($requestedGroup) : '' ?>">Semua</a>
+    <a class="<?= $filterStatus === 'Belum dikerjakan' ? 'active' : '' ?>" <?= $filterStatus === 'Belum dikerjakan' ? 'aria-current="page"' : '' ?> href="tasks.php?status=Belum%20dikerjakan<?= $requestedGroup ? '&group=' . urlencode($requestedGroup) : '' ?>">Belum dikerjakan</a>
+    <a class="<?= $filterStatus === 'Dikerjakan' ? 'active' : '' ?>" <?= $filterStatus === 'Dikerjakan' ? 'aria-current="page"' : '' ?> href="tasks.php?status=Dikerjakan<?= $requestedGroup ? '&group=' . urlencode($requestedGroup) : '' ?>">Dikerjakan</a>
+    <a class="<?= $filterStatus === 'Review' ? 'active' : '' ?>" <?= $filterStatus === 'Review' ? 'aria-current="page"' : '' ?> href="tasks.php?status=Review<?= $requestedGroup ? '&group=' . urlencode($requestedGroup) : '' ?>">Review</a>
+    <a class="<?= $filterStatus === 'Selesai' ? 'active' : '' ?>" <?= $filterStatus === 'Selesai' ? 'aria-current="page"' : '' ?> href="tasks.php?status=Selesai<?= $requestedGroup ? '&group=' . urlencode($requestedGroup) : '' ?>">Selesai</a>
+</nav>
 
 <div class="task-board">
     <?php

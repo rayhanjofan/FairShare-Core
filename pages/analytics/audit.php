@@ -41,7 +41,7 @@ if (!$logs)
     echo '<div class="empty-state"><span class="empty-illustration">⌁</span><b>Belum ada log aktivitas</b><p>Catatan tindakan antarmuka disimpan lokal pada perangkat ini.</p></div>';
 foreach (array_slice($logs, 0, 40) as $l)
     echo '<div class="audit-entry"><span class="audit-icon ' . e($l['type'] ?? 'info') . '">' . (($l['type'] ?? '') === 'success' ? '✓' : '↗') . '</span><div class="audit-copy"><b>' . e($l['title'] ?? 'Aktivitas') . '</b><p>' . e($l['detail'] ?? '') . '</p><small>' . e($l['user'] ?? 'Sistem') . ' · ' . e($l['time'] ?? '') . '</small></div></div>';
-echo '</div></section><section class="panel"><div class="panel-heading"><div><div class="panel-title">Telemetri dari Supabase</div><div class="panel-sub">Data pada tabel telemetry_logs yang terlihat oleh akunmu</div></div><span class="counter">' . count($telemetry) . ' event</span></div>';
+echo '</div></section><section class="panel audit-telemetry-panel"><div class="panel-heading"><div><div class="panel-title">Telemetri dari Supabase</div><div class="panel-sub">Data pada tabel telemetry_logs yang terlihat oleh akunmu</div></div><span class="pill purple class-count-badge audit-event-badge">' . count($telemetry) . ' event</span></div>';
 if (!$telemetry)
     echo '<div class="empty-state"><b>Belum ada telemetri</b><p>Catat data uji pada halaman Kontribusi Saya atau tunggu modul integrasi resmi diaktifkan.</p></div>';
 foreach (array_slice($telemetry, 0, 20) as $l) {
