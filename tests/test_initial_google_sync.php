@@ -12,7 +12,7 @@ declare(strict_types=1);
  * 5. Lebih dari satu halaman -> Semua halaman diproses (pagination loop)
  * 6. Halaman kedua gagal -> Cursor tidak maju (error handling & state preservation)
  * 7. Sinkronisasi ulang -> Tidak ada duplikasi (idempoten via ON CONFLICT DO NOTHING)
- * 8. Cursor sudah ada -> Incremental filter tetap berjalan (time >= cursor - 120s)
+ * 8. Cursor sudah ada -> Incremental filter tetap berjalan (time >= cursor - 300s)
  * 9. Dua anggota memiliki integrasi Google -> Cursor diproses secara terpisah
  */
 
