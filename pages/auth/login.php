@@ -5,8 +5,9 @@ if (!defined('FS_ROOT')) {
     define('FS_ROOT', dirname(__DIR__, 2));
 }
 require_once FS_ROOT . '/includes/bootstrap.php';
-if (current_user())
-    redirect('dashboard.php');
+if (current_user()) {
+    redirect(fs_app_url('/dashboard.php'));
+}
 $flash = take_flash();
 $error = '';
 $selectedRole = (string) ($_POST['role'] ?? 'mahasiswa');
@@ -39,7 +40,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         'role' => $dbRole,
                     ];
                     log_activity('Login berhasil', 'Pengguna masuk ke workspace', 'success');
-                    redirect('dashboard.php');
+                    $nextRedirect = fs_safe_local_redirect_path($_SESSION['post_login_redirect'] ?? null);
+                    unset($_SESSION['post_login_redirect']);
+                    redirect($nextRedirect ?? fs_app_url('/dashboard.php'));
                 }
             } else {
                 $error = 'Email atau kata sandi tidak cocok.';

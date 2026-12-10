@@ -76,6 +76,8 @@ $configured = fs_google_configured();
 
 $hasActivityScope = false;
 $hasMetadataScope = false;
+$tokenStatus = 'active';
+$needsReauth = false;
 $statusPillClass = 'muted';
 $statusLabel = 'Belum terhubung';
 
@@ -83,10 +85,12 @@ if ($integration) {
     $hasActivityScope = fs_google_has_activity_scope($integration['scopes'] ?? '');
     $hasMetadataScope = fs_google_has_metadata_scope($integration['scopes'] ?? '');
     $hasRefreshToken = !empty($integration['refresh_token_encrypted']);
+    $tokenStatus = strtolower(trim((string) ($integration['token_status'] ?? 'active')));
+    $needsReauth = !$hasRefreshToken || $tokenStatus === 'reauth_required';
 
-    if (!$hasRefreshToken) {
+    if ($needsReauth) {
         $statusPillClass = 'danger';
-        $statusLabel = 'Perlu menghubungkan ulang';
+        $statusLabel = 'Perlu Hubungkan Ulang';
     } elseif ($hasActivityScope) {
         $statusPillClass = 'success';
         $statusLabel = 'Terhubung (Audit Aktif)';
@@ -186,7 +190,13 @@ if ($githubError) {
       </article>
     </div>
 
-    <?php if (!$hasActivityScope): ?>
+    <?php if ($needsReauth): ?>
+      <div class="flash error" style="margin-bottom:16px">
+        <b>Perlu Hubungkan Ulang: Otorisasi Google kedaluwarsa atau dicabut.</b><br>
+        Token akses Google Anda tidak lagi berlaku. Hubungkan ulang akun Google Anda agar sinkronisasi aktivitas Google Docs dapat berjalan kembali.<br>
+        <a class="btn primary" href="integrations/google/connect.php" style="margin-top:8px;display:inline-block">Hubungkan Ulang ↗</a>
+      </div>
+    <?php elseif (!$hasActivityScope): ?>
       <div class="flash warning" style="margin-bottom:16px">
         <b>Perhatian: Izin Google Drive Activity belum diberikan.</b><br>
         Akun Google Anda telah terhubung, namun Anda tidak mencentang izin aktivitas saat login Google. FairShare tidak dapat membaca riwayat edit dokumen tugas Anda sampai izin ini diberikan.<br>
@@ -197,7 +207,7 @@ if ($githubError) {
     <p class="muted">Setiap anggota kelompok wajib menghubungkan akun Google masing-masing agar aktivitas pengerjaan dokumen yang teridentifikasi dapat diatribusikan ke profil FairShare Anda.</p>
 
     <div style="display:flex;gap:12px;align-items:center;margin-top:12px">
-      <a class="btn secondary" href="integrations/google/connect.php">Hubungkan Ulang / Refresh Izin ↗</a>
+      <a class="btn <?= $needsReauth ? 'primary' : 'secondary' ?>" href="integrations/google/connect.php">Hubungkan Ulang<?= $needsReauth ? '' : ' / Refresh Izin' ?> ↗</a>
       <form method="post" action="integrations/google/disconnect.php" onsubmit="return confirm('Putuskan koneksi akun Google dari FairShare? Token akan dicabut dan dihapus.')">
         <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
         <button class="btn danger" type="submit">Putuskan koneksi</button>
@@ -206,7 +216,7 @@ if ($githubError) {
 
   <?php else: ?>
     <p>Hubungkan akun Google yang digunakan untuk membuka atau mengedit dokumen Google Docs tugas kelompok. FairShare membaca metadata dokumen dan riwayat aktivitas pengerjaan melalui Google Drive Activity API untuk audit kontribusi tim yang adil.</p>
-    <a class="btn primary <?= $configured ? '' : 'disabled' ?>" href="<?= $configured ? 'integrations/google/connect.php' : '#' ?>" <?= $configured ? '' : 'aria-disabled="true" onclick="return false"' ?>>Hubungkan akun Google ↗</a>
+    <a class="btn primary <?= $configured ? '' : 'disabled' ?>" href="<?= $configured ? 'integrations/google/connect.php' : '#' ?>" <?= $configured ? '' : 'aria-disabled="true" onclick="return false"' ?>>Hubungkan Google ↗</a>
   <?php endif; ?>
 
   <div class="flash" style="margin-top:18px">

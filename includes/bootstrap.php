@@ -72,6 +72,104 @@ function redirect(string $path): never
     exit;
 }
 
+/**
+ * Resolve the application's URL base path (e.g. '' at root domain or '/fairshare' if mounted in a subpath).
+ */
+function fs_app_base_path(?array $server = null): string
+{
+    $server ??= $_SERVER;
+    $root = defined('FS_ROOT') ? str_replace('\\', '/', rtrim((string) FS_ROOT, "\\/")) : str_replace('\\', '/', dirname(__DIR__));
+    $scriptFilename = str_replace('\\', '/', (string) ($server['SCRIPT_FILENAME'] ?? ''));
+    $scriptName = str_replace('\\', '/', (string) ($server['SCRIPT_NAME'] ?? ''));
+
+    if ($scriptFilename !== '' && $scriptName !== '' && str_starts_with(strtolower($scriptFilename), strtolower($root . '/'))) {
+        $relativeScript = substr($scriptFilename, strlen($root));
+        if ($relativeScript !== false && str_ends_with($scriptName, $relativeScript)) {
+            $prefix = substr($scriptName, 0, strlen($scriptName) - strlen($relativeScript));
+            return $prefix === '/' ? '' : rtrim((string) $prefix, '/');
+        }
+    }
+
+    return '';
+}
+
+/**
+ * Build an absolute root-relative application URL so redirects from nested directories
+ * (e.g. /integrations/google/) never resolve relative to the subfolder.
+ */
+function fs_app_url(string $path, ?array $server = null): string
+{
+    $normalized = '/' . ltrim($path, '/');
+    return fs_app_base_path($server) . $normalized;
+}
+
+/**
+ * Validate a post-login redirect target, rejecting external URLs, protocol-relative URLs,
+ * control characters, auth endpoints, and single-use OAuth callbacks.
+ */
+function fs_safe_local_redirect_path(?string $candidate, ?array $server = null): ?string
+{
+    if (!is_string($candidate)) {
+        return null;
+    }
+    $trimmed = trim($candidate);
+    if ($trimmed === '' || preg_match('/[\r\n\0]/', $trimmed) === 1) {
+        return null;
+    }
+    if (!str_starts_with($trimmed, '/') || str_starts_with($trimmed, '//') || str_starts_with($trimmed, '/\\') || str_contains($trimmed, '\\')) {
+        return null;
+    }
+    $parts = parse_url($trimmed);
+    if ($parts === false || isset($parts['scheme']) || isset($parts['host']) || isset($parts['user']) || isset($parts['pass'])) {
+        return null;
+    }
+    $path = (string) ($parts['path'] ?? '');
+    if ($path === '' || !str_starts_with($path, '/')) {
+        return null;
+    }
+
+    $blockedPaths = [
+        fs_app_url('/login.php', $server),
+        fs_app_url('/logout.php', $server),
+        fs_app_url('/register.php', $server),
+        fs_app_url('/reset_password.php', $server),
+        fs_app_url('/verify_otp.php', $server),
+        fs_app_url('/integrations/google/callback.php', $server),
+        fs_app_url('/integrations/github/callback.php', $server),
+    ];
+    if (in_array($path, $blockedPaths, true)) {
+        return null;
+    }
+
+    return $trimmed;
+}
+
+/**
+ * Compute the login redirect target and optional safe post-login destination for unauthenticated requests.
+ *
+ * @return array{login_url: string, post_login_redirect: ?string, is_oauth_callback: bool}
+ */
+function fs_require_login_redirect_info(?array $server = null): array
+{
+    $server ??= $_SERVER;
+    $requestUri = (string) ($server['REQUEST_URI'] ?? '');
+    $requestPath = (string) (parse_url($requestUri, PHP_URL_PATH) ?? '');
+    $isOauthCallback = in_array($requestPath, [
+        fs_app_url('/integrations/google/callback.php', $server),
+        fs_app_url('/integrations/github/callback.php', $server),
+    ], true);
+
+    $postLoginRedirect = $isOauthCallback
+        ? fs_app_url('/integrations.php', $server)
+        : fs_safe_local_redirect_path($requestUri, $server);
+
+    return [
+        'login_url' => fs_app_url('/login.php', $server),
+        'post_login_redirect' => $postLoginRedirect,
+        'is_oauth_callback' => $isOauthCallback,
+    ];
+}
+
 function read_data(string $file, array $fallback = []): array
 {
     $base = basename($file);
@@ -139,7 +237,14 @@ function require_login(): array
 {
     $user = current_user();
     if (!$user) {
-        redirect('login.php');
+        $info = fs_require_login_redirect_info();
+        if ($info['post_login_redirect'] !== null && session_status() === PHP_SESSION_ACTIVE) {
+            $_SESSION['post_login_redirect'] = $info['post_login_redirect'];
+        }
+        if ($info['is_oauth_callback'] && session_status() === PHP_SESSION_ACTIVE) {
+            flash('Sesi login Anda telah berakhir. Silakan masuk kembali lalu hubungkan ulang akun pada halaman Koneksi.', 'error');
+        }
+        redirect($info['login_url']);
     }
     return $user;
 }
@@ -935,8 +1040,12 @@ function fs_is_integration_active(array $integ, ?int $now = null): bool
         }
     }
 
-    // Provider Google: wajib memiliki scope drive.activity
+    // Provider Google: wajib memiliki token_status active dan scope drive.activity
     if ($provider === 'google') {
+        $tokenStatus = strtolower(trim((string) ($integ['token_status'] ?? 'active')));
+        if ($tokenStatus !== '' && $tokenStatus !== 'active') {
+            return false;
+        }
         if (!function_exists('fs_google_has_activity_scope')) {
             $googleServicePath = dirname(__DIR__) . '/integrations/google/google_service.php';
             if (file_exists($googleServicePath)) {
@@ -1003,6 +1112,14 @@ function fs_get_api_integrations_summary(array $user, ?PDO $pdo = null, ?int $no
     }
 
     $pdo = $pdo ?? require_db();
+    $hasTokenStatusCol = false;
+    try {
+        $colStmt = $pdo->query("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'user_integrations' AND column_name = 'token_status'");
+        $hasTokenStatusCol = $colStmt !== false && (int) $colStmt->fetchColumn() === 1;
+    } catch (Throwable) {
+        $hasTokenStatusCol = false;
+    }
+    $tokenStatusSelect = $hasTokenStatusCol ? ",\n                ui.token_status" : '';
 
     if ($teacher) {
         $stmt = $pdo->prepare("
@@ -1013,7 +1130,7 @@ function fs_get_api_integrations_summary(array $user, ?PDO $pdo = null, ?int $no
                 ui.access_token_encrypted,
                 ui.refresh_token_encrypted,
                 ui.token_expires_at::text AS token_expires_at,
-                ui.scopes
+                ui.scopes" . $tokenStatusSelect . "
             FROM public.user_integrations ui
             WHERE ui.user_id IN (
                 SELECT DISTINCT gm.user_id
@@ -1043,7 +1160,7 @@ function fs_get_api_integrations_summary(array $user, ?PDO $pdo = null, ?int $no
                 ui.access_token_encrypted,
                 ui.refresh_token_encrypted,
                 ui.token_expires_at::text AS token_expires_at,
-                ui.scopes
+                ui.scopes" . $tokenStatusSelect . "
             FROM public.user_integrations ui
             WHERE ui.user_id = CAST(:user_id AS uuid)
         ");

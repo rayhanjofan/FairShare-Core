@@ -244,15 +244,68 @@ function fs_google_has_metadata_scope(array|string $granted): bool
         || in_array('https://www.googleapis.com/auth/drive.file', $list, true);
 }
 
-function fs_google_integration(string $userId): ?array
+function fs_user_integrations_has_token_health_columns(?PDO $pdo = null): bool
+{
+    static $cache = [];
+    $pdo ??= require_db();
+    $key = spl_object_id($pdo);
+    if (array_key_exists($key, $cache)) {
+        return $cache[$key];
+    }
+    try {
+        $stmt = $pdo->query("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'user_integrations' AND column_name IN ('token_status', 'last_token_error_code', 'token_error_at')");
+        $cache[$key] = $stmt !== false && (int) $stmt->fetchColumn() === 3;
+    } catch (Throwable) {
+        $cache[$key] = false;
+    }
+    return $cache[$key];
+}
+
+function fs_google_integration(string $userId, ?PDO $pdo = null): ?array
 {
     if (!valid_uuid($userId)) {
         return null;
     }
-    $stmt = require_db()->prepare("SELECT id::text AS id, user_id::text AS user_id, provider_user_id, provider_email, access_token_encrypted, refresh_token_encrypted, token_expires_at::text AS token_expires_at, scopes, created_at::text AS created_at, updated_at::text AS updated_at FROM public.user_integrations WHERE user_id = CAST(:user_id AS UUID) AND provider = 'google' LIMIT 1");
+    $pdo ??= require_db();
+    $hasHealthCols = fs_user_integrations_has_token_health_columns($pdo);
+    $healthSelect = $hasHealthCols
+        ? ", token_status, last_token_error_code, token_error_at::text AS token_error_at"
+        : "";
+    $stmt = $pdo->prepare("SELECT id::text AS id, user_id::text AS user_id, provider, provider_user_id, provider_email, access_token_encrypted, refresh_token_encrypted, token_expires_at::text AS token_expires_at, scopes, created_at::text AS created_at, updated_at::text AS updated_at" . $healthSelect . " FROM public.user_integrations WHERE user_id = CAST(:user_id AS UUID) AND provider = 'google' LIMIT 1");
     $stmt->execute(['user_id' => $userId]);
     $row = $stmt->fetch(PDO::FETCH_ASSOC);
-    return $row ?: null;
+    if (!$row) {
+        return null;
+    }
+    if (!$hasHealthCols) {
+        $row['token_status'] = 'active';
+        $row['last_token_error_code'] = null;
+        $row['token_error_at'] = null;
+    }
+    return $row;
+}
+
+/**
+ * Mark a user's Google integration as requiring reauthorization without removing existing refresh tokens.
+ */
+function fs_google_mark_token_reauth_required(string $userId, string $errorCode = 'invalid_grant', ?PDO $pdo = null): void
+{
+    if (!valid_uuid($userId)) {
+        return;
+    }
+    $pdo ??= require_db();
+    if (!fs_user_integrations_has_token_health_columns($pdo)) {
+        return;
+    }
+    $sanitizedCode = substr((string) preg_replace('/[^a-z0-9_-]/', '', strtolower(trim($errorCode))), 0, 64);
+    if ($sanitizedCode === '') {
+        $sanitizedCode = 'invalid_grant';
+    }
+    $stmt = $pdo->prepare("UPDATE public.user_integrations SET token_status = 'reauth_required', last_token_error_code = :error_code, token_error_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE user_id = CAST(:user_id AS UUID) AND provider = 'google'");
+    $stmt->execute([
+        'error_code' => $sanitizedCode,
+        'user_id' => $userId,
+    ]);
 }
 
 function fs_google_exchange_code(string $code, string $codeVerifier = ''): array
@@ -282,7 +335,7 @@ function fs_google_fetch_userinfo(string $accessToken): array
     ]);
 }
 
-function fs_google_store_tokens(string $userId, array $userinfo, array $token): array
+function fs_google_store_tokens(string $userId, array $userinfo, array $token, ?PDO $pdo = null): array
 {
     if (!valid_uuid($userId)) {
         throw new InvalidArgumentException('ID pengguna tidak valid.');
@@ -297,7 +350,8 @@ function fs_google_store_tokens(string $userId, array $userinfo, array $token): 
         throw new RuntimeException('Akun Google harus mempunyai email yang telah terverifikasi.');
     }
 
-    $existing = fs_google_integration($userId);
+    $pdo ??= require_db();
+    $existing = fs_google_integration($userId, $pdo);
     $refreshToken = (string) ($token['refresh_token'] ?? '');
     if ($refreshToken === '' && $existing && !empty($existing['refresh_token_encrypted'])) {
         try {
@@ -311,11 +365,13 @@ function fs_google_store_tokens(string $userId, array $userinfo, array $token): 
     }
 
     $scopes = trim((string) ($token['scope'] ?? ''));
+    if ($scopes === '' && $existing && !empty($existing['scopes'])) {
+        $scopes = trim((string) $existing['scopes']);
+    }
     $hasActivityScope = fs_google_has_activity_scope($scopes);
     $hasMetadataScope = fs_google_has_metadata_scope($scopes);
 
     $expiresAt = gmdate('Y-m-d H:i:s', time() + max(60, (int) ($token['expires_in'] ?? 3600)));
-    $pdo = require_db();
 
     // Prevent connecting the same Google account to two different FairShare user accounts
     $checkStmt = $pdo->prepare("SELECT user_id::text AS user_id FROM public.user_integrations WHERE provider = 'google' AND provider_user_id = :provider_user_id LIMIT 1");
@@ -325,7 +381,11 @@ function fs_google_store_tokens(string $userId, array $userinfo, array $token): 
         throw new RuntimeException('Akun Google ini (' . $email . ') telah terhubung ke pengguna FairShare lain. Gunakan akun Google milik Anda sendiri.');
     }
 
-    $stmt = $pdo->prepare("INSERT INTO public.user_integrations (user_id, provider, provider_user_id, provider_email, access_token_encrypted, refresh_token_encrypted, token_expires_at, scopes, created_at, updated_at) VALUES (CAST(:user_id AS UUID), 'google', :provider_user_id, :provider_email, :access_token, :refresh_token, :expires_at, :scopes, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) ON CONFLICT (user_id, provider) DO UPDATE SET provider_user_id = EXCLUDED.provider_user_id, provider_email = EXCLUDED.provider_email, access_token_encrypted = EXCLUDED.access_token_encrypted, refresh_token_encrypted = EXCLUDED.refresh_token_encrypted, token_expires_at = EXCLUDED.token_expires_at, scopes = EXCLUDED.scopes, updated_at = CURRENT_TIMESTAMP");
+    if (fs_user_integrations_has_token_health_columns($pdo)) {
+        $stmt = $pdo->prepare("INSERT INTO public.user_integrations (user_id, provider, provider_user_id, provider_email, access_token_encrypted, refresh_token_encrypted, token_expires_at, scopes, token_status, last_token_error_code, token_error_at, created_at, updated_at) VALUES (CAST(:user_id AS UUID), 'google', :provider_user_id, :provider_email, :access_token, :refresh_token, :expires_at, :scopes, 'active', NULL, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) ON CONFLICT (user_id, provider) DO UPDATE SET provider_user_id = EXCLUDED.provider_user_id, provider_email = EXCLUDED.provider_email, access_token_encrypted = EXCLUDED.access_token_encrypted, refresh_token_encrypted = EXCLUDED.refresh_token_encrypted, token_expires_at = EXCLUDED.token_expires_at, scopes = EXCLUDED.scopes, token_status = 'active', last_token_error_code = NULL, token_error_at = NULL, updated_at = CURRENT_TIMESTAMP");
+    } else {
+        $stmt = $pdo->prepare("INSERT INTO public.user_integrations (user_id, provider, provider_user_id, provider_email, access_token_encrypted, refresh_token_encrypted, token_expires_at, scopes, created_at, updated_at) VALUES (CAST(:user_id AS UUID), 'google', :provider_user_id, :provider_email, :access_token, :refresh_token, :expires_at, :scopes, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) ON CONFLICT (user_id, provider) DO UPDATE SET provider_user_id = EXCLUDED.provider_user_id, provider_email = EXCLUDED.provider_email, access_token_encrypted = EXCLUDED.access_token_encrypted, refresh_token_encrypted = EXCLUDED.refresh_token_encrypted, token_expires_at = EXCLUDED.token_expires_at, scopes = EXCLUDED.scopes, updated_at = CURRENT_TIMESTAMP");
+    }
     $stmt->execute([
         'user_id' => $userId,
         'provider_user_id' => $sub,
@@ -343,11 +403,19 @@ function fs_google_store_tokens(string $userId, array $userinfo, array $token): 
     ];
 }
 
-function fs_google_access_token(string $userId): string
+function fs_google_access_token(string $userId, ?PDO $pdo = null, ?callable $httpTransport = null): string
 {
-    $integration = fs_google_integration($userId);
+    $pdo ??= require_db();
+    $integration = fs_google_integration($userId, $pdo);
     if (!$integration) {
         throw new RuntimeException('Akun Google belum dihubungkan. Buka menu Integrasi terlebih dahulu.');
+    }
+    if (strtolower(trim((string) ($integration['token_status'] ?? 'active'))) === 'reauth_required') {
+        throw new FsGoogleApiException(
+            'Refresh token Google sudah tidak berlaku atau akses telah dicabut (invalid_grant). Hubungkan ulang akun Google melalui menu Integrasi.',
+            401,
+            ['error' => 'invalid_grant', 'token_status' => 'reauth_required']
+        );
     }
     $expiresValue = trim((string) ($integration['token_expires_at'] ?? ''));
     $expires = $expiresValue !== '' ? (strtotime($expiresValue . ' UTC') ?: 0) : 0;
@@ -376,8 +444,10 @@ function fs_google_access_token(string $userId): string
         );
     }
 
+    $transport = $httpTransport ?? static fn(string $method, string $url, array $headers, string $body): array => fs_google_http_json($method, $url, $headers, $body);
+
     try {
-        $token = fs_google_http_json('POST', 'https://oauth2.googleapis.com/token', [
+        $token = $transport('POST', 'https://oauth2.googleapis.com/token', [
             'Content-Type' => 'application/x-www-form-urlencoded',
             'Accept' => 'application/json',
         ], http_build_query([
@@ -390,12 +460,16 @@ function fs_google_access_token(string $userId): string
         $googleDetails = $e instanceof FsGoogleApiException ? $e->getDetails() : [];
         $googleError = strtolower(trim((string) ($googleDetails['error'] ?? '')));
         $message = $e->getMessage();
-        $isInvalidGrant = $googleError === 'invalid_grant' || str_contains(strtolower($message), 'invalid_grant');
+        $isInvalidGrant = $googleError === 'invalid_grant'
+            || ($googleError === '' && str_contains(strtolower($message), 'invalid_grant'));
 
         if ($isInvalidGrant) {
-            throw new RuntimeException(
+            fs_google_mark_token_reauth_required($userId, 'invalid_grant', $pdo);
+            error_log('FairShare Google OAuth refresh failed for user ' . $userId . ': invalid_grant');
+            throw new FsGoogleApiException(
                 'Refresh token Google sudah tidak berlaku atau akses telah dicabut (invalid_grant). Hubungkan ulang akun Google melalui menu Integrasi. Jika OAuth consent screen masih berstatus Testing untuk pengguna eksternal, otorisasi dengan scope Drive dapat kedaluwarsa setelah 7 hari; untuk pemakaian berkelanjutan, siapkan aplikasi ke status In production sesuai persyaratan verifikasi Google.',
                 401,
+                ['error' => 'invalid_grant', 'token_status' => 'reauth_required'],
                 $e
             );
         }
@@ -418,7 +492,11 @@ function fs_google_access_token(string $userId): string
     }
     $newRefresh = !empty($token['refresh_token']) ? (string) $token['refresh_token'] : $refreshToken;
     $expiresAt = gmdate('Y-m-d H:i:s', time() + max(60, (int) ($token['expires_in'] ?? 3600)));
-    $stmt = require_db()->prepare("UPDATE public.user_integrations SET access_token_encrypted = :access_token, refresh_token_encrypted = :refresh_token, token_expires_at = :expires_at, updated_at = CURRENT_TIMESTAMP WHERE user_id = CAST(:user_id AS UUID) AND provider = 'google'");
+    if (fs_user_integrations_has_token_health_columns($pdo)) {
+        $stmt = $pdo->prepare("UPDATE public.user_integrations SET access_token_encrypted = :access_token, refresh_token_encrypted = :refresh_token, token_expires_at = :expires_at, token_status = 'active', last_token_error_code = NULL, token_error_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE user_id = CAST(:user_id AS UUID) AND provider = 'google'");
+    } else {
+        $stmt = $pdo->prepare("UPDATE public.user_integrations SET access_token_encrypted = :access_token, refresh_token_encrypted = :refresh_token, token_expires_at = :expires_at, updated_at = CURRENT_TIMESTAMP WHERE user_id = CAST(:user_id AS UUID) AND provider = 'google'");
+    }
     $stmt->execute([
         'access_token' => fs_encrypt_secret($newAccess),
         'refresh_token' => fs_encrypt_secret($newRefresh),
