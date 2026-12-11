@@ -421,11 +421,18 @@ if ($error !== '') {
                 <?php
                 $githubRepoMeta = null;
                 $githubRepoMetaError = null;
+                $backfillState = null;
+                $backfillPreview = null;
+                $hasBackfillCol = false;
                 if (!empty($task['external_resource_id'])) {
                     try {
-                        $ghStmt = require_db()->prepare("
+                        require_once FS_ROOT . '/integrations/github/github_service.php';
+                        $ghPdo = require_db();
+                        $hasBackfillCol = fs_github_backfill_state_available($ghPdo);
+                        $bsSelect = $hasBackfillCol ? ", gss.backfill_state::text AS backfill_state" : "";
+                        $ghStmt = $ghPdo->prepare("
                             SELECT gr.full_name, gr.status AS repo_status, gai.account_login, gai.status AS installation_status,
-                                   gss.sync_status AS gh_sync_status, gss.last_successful_sync_at::text AS last_successful_sync_at, gss.error_code
+                                   gss.sync_status AS gh_sync_status, gss.last_successful_sync_at::text AS last_successful_sync_at, gss.error_code, gss.retry_after::text AS retry_after{$bsSelect}
                             FROM public.github_repositories gr
                             JOIN public.github_app_installations gai ON gai.id = gr.installation_id
                             LEFT JOIN public.github_sync_state gss ON gss.repository_id = gr.id
@@ -434,8 +441,18 @@ if ($error !== '') {
                         ");
                         $ghStmt->execute(['task_id' => $taskId]);
                         $githubRepoMeta = $ghStmt->fetch(PDO::FETCH_ASSOC) ?: null;
+                        if ($githubRepoMeta && !empty($githubRepoMeta['backfill_state'])) {
+                            $decodedBs = json_decode((string) $githubRepoMeta['backfill_state'], true);
+                            if (is_array($decodedBs) && $decodedBs !== []) {
+                                $backfillState = $decodedBs;
+                            }
+                        }
                     } catch (Throwable $e) {
                         $githubRepoMetaError = 'Status instalasi GitHub App belum dapat dibaca.';
+                    }
+                    if ($canManageResource && isset($_SESSION['github_backfill_preview'][$taskId]) && is_array($_SESSION['github_backfill_preview'][$taskId])) {
+                        $backfillPreview = $_SESSION['github_backfill_preview'][$taskId];
+                        unset($_SESSION['github_backfill_preview'][$taskId]);
                     }
                 }
                 ?>
@@ -474,6 +491,120 @@ if ($error !== '') {
                             </form>
                         <?php endif; ?>
                     </div>
+                <?php endif; ?>
+
+                <?php if ($canManageResource && !empty($task['external_resource_id']) && $githubRepoMeta && ($githubRepoMeta['repo_status'] ?? '') === 'active' && ($githubRepoMeta['installation_status'] ?? '') === 'active'): ?>
+                    <?php if (!$hasBackfillCol): ?>
+                        <div class="flash warning" style="margin-top:16px;">
+                            <b>Historical Repository Backfill belum aktif:</b> Migration <code>010_github_backfill_cursor.sql</code> belum diterapkan di database.
+                        </div>
+                    <?php else: ?>
+                        <?php
+                        $bsStatus = (string) ($backfillState['status'] ?? '');
+                        $canResumeBackfill = in_array($bsStatus, ['has_more', 'rate_limited', 'error', 'cancelled'], true);
+                        $canCancelBackfill = in_array($bsStatus, ['has_more', 'rate_limited', 'error', 'running'], true);
+                        $defaultSince = !empty($backfillPreview['since_iso'])
+                            ? substr((string) $backfillPreview['since_iso'], 0, 10)
+                            : (!empty($backfillState['since_iso']) ? substr((string) $backfillState['since_iso'], 0, 10) : gmdate('Y-m-d', strtotime('-30 days')));
+                        $defaultUntil = !empty($backfillPreview['until_iso'])
+                            ? substr((string) $backfillPreview['until_iso'], 0, 10)
+                            : (!empty($backfillState['until_iso']) ? substr((string) $backfillState['until_iso'], 0, 10) : '');
+                        ?>
+                        <div style="margin-top:16px; padding:16px; border:1px solid #e2e8f0; border-radius:10px; background:#f8fafc;">
+                            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+                                <div>
+                                    <b style="font-size:13px;">Historical Repository Backfill</b>
+                                    <div class="muted" style="font-size:11px;">Impor histori commit lama (per batch 25 commit, aman terhadap duplikat webhook, WEI V1, &amp; Shadow V2).</div>
+                                </div>
+                                <?php if ($bsStatus !== ''): ?>
+                                    <span class="status-pill <?= $bsStatus === 'completed' ? 'success' : ($bsStatus === 'rate_limited' || $bsStatus === 'error' ? 'danger' : 'warning') ?>">
+                                        Status Backfill: <?= e($bsStatus) ?>
+                                    </span>
+                                <?php endif; ?>
+                            </div>
+
+                            <form method="post" action="integrations/github/backfill.php" class="form-grid" style="margin-bottom:12px;">
+                                <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+                                <input type="hidden" name="task_id" value="<?= e($taskId) ?>">
+                                <div>
+                                    <label>Tanggal Mulai (UTC) <span class="text-danger">*</span></label>
+                                    <input type="date" name="since_date" required value="<?= e($defaultSince) ?>">
+                                </div>
+                                <div>
+                                    <label>Tanggal Akhir (Opsional, UTC)</label>
+                                    <input type="date" name="until_date" value="<?= e($defaultUntil) ?>">
+                                </div>
+                                <div class="field-actions" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                                    <button class="btn secondary" type="submit" name="backfill_action" value="preview">Preview</button>
+                                    <button class="btn primary" type="submit" name="backfill_action" value="start">Mulai Import</button>
+                                </div>
+                            </form>
+
+                            <?php if ($canResumeBackfill || $canCancelBackfill): ?>
+                                <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
+                                    <?php if ($canResumeBackfill): ?>
+                                        <form method="post" action="integrations/github/backfill.php">
+                                            <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+                                            <input type="hidden" name="task_id" value="<?= e($taskId) ?>">
+                                            <input type="hidden" name="backfill_action" value="resume">
+                                            <button class="btn primary" type="submit">Lanjutkan Import (Halaman <?= (int) ($backfillState['next_page'] ?? 1) ?>)</button>
+                                        </form>
+                                    <?php endif; ?>
+                                    <?php if ($canCancelBackfill): ?>
+                                        <form method="post" action="integrations/github/backfill.php">
+                                            <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+                                            <input type="hidden" name="task_id" value="<?= e($taskId) ?>">
+                                            <input type="hidden" name="backfill_action" value="cancel">
+                                            <button class="btn danger" type="submit">Batalkan</button>
+                                        </form>
+                                    <?php endif; ?>
+                                </div>
+                            <?php endif; ?>
+
+                            <?php if ($backfillState): ?>
+                                <div style="font-size:12px; padding:10px 12px; background:#ffffff; border:1px solid #e2e8f0; border-radius:8px; margin-bottom:10px;">
+                                    <b>Ringkasan Status Proses:</b>
+                                    Rentang <code><?= e((string) ($backfillState['since_iso'] ?? '')) ?></code> s/d <code><?= e((string) ($backfillState['until_iso'] ?? '')) ?></code> ·
+                                    Halaman selesai: <b><?= (int) ($backfillState['pages_completed'] ?? 0) ?></b> ·
+                                    Masuk: <b><?= (int) ($backfillState['inserted'] ?? 0) ?></b> ·
+                                    Duplikat dilewati: <b><?= (int) ($backfillState['skipped_duplicates'] ?? 0) ?></b> ·
+                                    Unattributed: <b><?= (int) ($backfillState['unattributed'] ?? 0) ?></b> ·
+                                    Enriched V2: <b><?= (int) ($backfillState['enriched_v2'] ?? 0) ?></b>
+                                    <?php if (!empty($backfillState['retry_after_at'])): ?>
+                                        <br><span style="color:#b91c1c;">Rate limit aktif hingga: <code><?= e((string) $backfillState['retry_after_at']) ?></code></span>
+                                    <?php endif; ?>
+                                    <?php if (!empty($backfillState['error_code'])): ?>
+                                        <br><span class="muted">Kode status: <code><?= e((string) $backfillState['error_code']) ?></code></span>
+                                    <?php endif; ?>
+                                </div>
+                            <?php endif; ?>
+
+                            <?php if ($backfillPreview): ?>
+                                <div style="font-size:12px; padding:12px; background:#ffffff; border:1px solid #cbd5e1; border-radius:8px;">
+                                    <b>Preview Kontributor (Read-Only · Halaman <?= (int) $backfillPreview['page'] ?>):</b>
+                                    <?php if (!empty($backfillPreview['has_more'])): ?>
+                                        <span class="status-pill warning">Partial</span>
+                                    <?php endif; ?>
+                                    <?= (int) $backfillPreview['commits_in_page'] ?> commit diperiksa
+                                    (<?= (int) $backfillPreview['new_commits_count'] ?> baru, <?= (int) $backfillPreview['already_imported_count'] ?> sudah ada<?= !empty($backfillPreview['has_more']) ? ', hasil partial — masih ada halaman berikutnya' : '' ?>).
+                                    <ul style="margin:8px 0 0 18px; padding:0; line-height:1.6;">
+                                        <?php foreach ($backfillPreview['verified_linked'] as $vl): ?>
+                                            <li><span class="status-pill success">Terhubung</span> <b><?= e((string) $vl['name']) ?></b> (@<?= e((string) $vl['github_login']) ?> · ID <?= e((string) $vl['github_user_id']) ?>) — <?= (int) $vl['commits'] ?> commit</li>
+                                        <?php endforeach; ?>
+                                        <?php foreach ($backfillPreview['unlinked_github'] as $ug): ?>
+                                            <li><span class="status-pill warning">Belum Terhubung</span> @<?= e((string) $ug['github_login']) ?> (ID <?= e((string) $ug['github_user_id']) ?>) — <?= (int) $ug['commits'] ?> commit · <small class="muted"><?= e((string) $ug['note']) ?></small></li>
+                                        <?php endforeach; ?>
+                                        <?php foreach ($backfillPreview['bots'] as $bt): ?>
+                                            <li><span class="status-pill muted">Bot</span> @<?= e((string) $bt['github_login']) ?> — <?= (int) $bt['commits'] ?> commit (tidak diatribusikan)</li>
+                                        <?php endforeach; ?>
+                                        <?php if ((int) $backfillPreview['no_verified_author_count'] > 0): ?>
+                                            <li><span class="status-pill muted">Tanpa Author Terverifikasi</span> <?= (int) $backfillPreview['no_verified_author_count'] ?> commit (akan masuk sebagai unattributed)</li>
+                                        <?php endif; ?>
+                                    </ul>
+                                </div>
+                            <?php endif; ?>
+                        </div>
+                    <?php endif; ?>
                 <?php endif; ?>
 
                 <?php if ($canManageResource): ?>

@@ -203,14 +203,94 @@ function fs_github_normalize_user_id(mixed $rawId): string
     return $id;
 }
 
-function fs_github_http_json(string $method, string $url, array $payload, array $headers = [], ?callable $transport = null): array
+class FsGitHubRateLimitException extends RuntimeException
 {
+    private int $httpStatus;
+    private int $retryAfterSeconds;
+    private string $retryAfterAt;
+    private array $details;
+
+    public function __construct(
+        string $message,
+        int $httpStatus,
+        int $retryAfterSeconds,
+        string $retryAfterAt,
+        array $details = [],
+        ?Throwable $previous = null
+    ) {
+        parent::__construct($message, $httpStatus, $previous);
+        $this->httpStatus = $httpStatus;
+        $this->retryAfterSeconds = $retryAfterSeconds;
+        $this->retryAfterAt = $retryAfterAt;
+        $this->details = $details;
+    }
+
+    public function getHttpStatus(): int
+    {
+        return $this->httpStatus;
+    }
+
+    public function getRetryAfterSeconds(): int
+    {
+        return $this->retryAfterSeconds;
+    }
+
+    public function getRetryAfterAt(): string
+    {
+        return $this->retryAfterAt;
+    }
+
+    public function getDetails(): array
+    {
+        return $this->details;
+    }
+}
+
+/**
+ * Normalize HTTP response headers from either cURL header lines or mock transport arrays.
+ *
+ * @return array<string, string> Lowercased header name => value
+ */
+function fs_github_normalize_response_headers(array $rawHeaders): array
+{
+    $normalized = [];
+    foreach ($rawHeaders as $key => $val) {
+        if (is_int($key) && is_string($val)) {
+            $pos = strpos($val, ':');
+            if ($pos !== false) {
+                $name = strtolower(trim(substr($val, 0, $pos)));
+                $value = trim(substr($val, $pos + 1));
+                if ($name !== '') {
+                    $normalized[$name] = $value;
+                }
+            }
+        } elseif (is_string($key)) {
+            $name = strtolower(trim($key));
+            if ($name !== '') {
+                $normalized[$name] = is_array($val) ? implode(', ', array_map('strval', $val)) : trim((string) $val);
+            }
+        }
+    }
+    return $normalized;
+}
+
+/**
+ * Execute a GitHub JSON HTTP request and return status, normalized headers, and decoded body.
+ *
+ * @return array{status: int, headers: array<string, string>, data: array}
+ */
+function fs_github_http_json_with_headers(string $method, string $url, array $payload, array $headers = [], ?callable $transport = null): array
+{
+    $responseHeaders = [];
     if ($transport !== null) {
         $response = $transport($method, $url, $payload, $headers);
         if (!is_array($response) || !isset($response['status'], $response['body'])) {
             throw new RuntimeException('Respons GitHub tidak valid.');
         }
         $status = (int) $response['status'];
+        if (is_array($response['headers'] ?? null)) {
+            $responseHeaders = fs_github_normalize_response_headers($response['headers']);
+        }
         $data = is_array($response['body'])
             ? $response['body']
             : json_decode((string) $response['body'], true, 512, JSON_BIGINT_AS_STRING);
@@ -220,6 +300,7 @@ function fs_github_http_json(string $method, string $url, array $payload, array 
             throw new RuntimeException('HTTP client GitHub tidak tersedia.');
         }
         $requestHeaders = array_merge(['Accept: application/vnd.github+json', 'User-Agent: FairShare'], $headers);
+        $rawHeaderLines = [];
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_CUSTOMREQUEST => strtoupper($method),
@@ -227,6 +308,10 @@ function fs_github_http_json(string $method, string $url, array $payload, array 
             CURLOPT_CONNECTTIMEOUT => 10,
             CURLOPT_TIMEOUT => 20,
             CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
+            CURLOPT_HEADERFUNCTION => static function ($curl, string $headerLine) use (&$rawHeaderLines): int {
+                $rawHeaderLines[] = $headerLine;
+                return strlen($headerLine);
+            },
         ]);
         if ($payload !== []) {
             $json = json_encode($payload, JSON_THROW_ON_ERROR);
@@ -241,12 +326,60 @@ function fs_github_http_json(string $method, string $url, array $payload, array 
         if (!is_string($raw)) {
             throw new RuntimeException('Permintaan GitHub gagal: ' . ($error !== '' ? $error : 'transport error'));
         }
+        $responseHeaders = fs_github_normalize_response_headers($rawHeaderLines);
         $data = json_decode($raw, true, 512, JSON_BIGINT_AS_STRING);
     }
+
+    if ($status === 403 || $status === 429) {
+        $retryAfterHeader = $responseHeaders['retry-after'] ?? '';
+        $remainingHeader = $responseHeaders['x-ratelimit-remaining'] ?? '';
+        $resetHeader = $responseHeaders['x-ratelimit-reset'] ?? '';
+        $apiMsg = is_array($data) ? strtolower(trim((string) ($data['message'] ?? ''))) : '';
+        $isRateLimit = $status === 429
+            || $retryAfterHeader !== ''
+            || $remainingHeader === '0'
+            || str_contains($apiMsg, 'rate limit');
+
+        if ($isRateLimit) {
+            $now = time();
+            if ($retryAfterHeader !== '' && ctype_digit($retryAfterHeader)) {
+                $retryAfterSeconds = max(1, (int) $retryAfterHeader);
+            } elseif ($resetHeader !== '' && ctype_digit($resetHeader)) {
+                $retryAfterSeconds = max(1, (int) $resetHeader - $now);
+            } else {
+                $retryAfterSeconds = 60;
+            }
+            $retryAfterAt = gmdate('Y-m-d\TH:i:s\Z', $now + $retryAfterSeconds);
+            throw new FsGitHubRateLimitException(
+                'Batas rate limit GitHub API tercapai (HTTP ' . $status . '). Coba lagi pada ' . $retryAfterAt . '.',
+                $status,
+                $retryAfterSeconds,
+                $retryAfterAt,
+                [
+                    'http_status' => $status,
+                    'retry_after_seconds' => $retryAfterSeconds,
+                    'retry_after_at' => $retryAfterAt,
+                    'x_ratelimit_remaining' => $remainingHeader !== '' ? $remainingHeader : null,
+                    'x_ratelimit_reset' => $resetHeader !== '' ? $resetHeader : null,
+                ]
+            );
+        }
+    }
+
     if ($status < 200 || $status >= 300 || !is_array($data)) {
         throw new RuntimeException('GitHub API mengembalikan error HTTP ' . $status . '.');
     }
-    return $data;
+
+    return [
+        'status' => $status,
+        'headers' => $responseHeaders,
+        'data' => $data,
+    ];
+}
+
+function fs_github_http_json(string $method, string $url, array $payload, array $headers = [], ?callable $transport = null): array
+{
+    return fs_github_http_json_with_headers($method, $url, $payload, $headers, $transport)['data'];
 }
 
 function fs_github_exchange_code(string $code, string $verifier, array $config, ?callable $transport = null): string
@@ -589,6 +722,105 @@ function fs_github_http_get_with_token(string $url, string $token, ?callable $tr
     ], $transport);
 }
 
+function fs_github_http_get_with_headers(string $url, string $token, ?callable $transport = null): array
+{
+    return fs_github_http_json_with_headers('GET', $url, [], [
+        'Authorization: Bearer ' . $token,
+        'X-GitHub-Api-Version: 2022-11-28',
+    ], $transport);
+}
+
+/**
+ * Parse RFC 8288 Link header from GitHub API responses safely, ignoring malformed entries or untrusted hosts.
+ *
+ * @return array{next_url: ?string, next_page: ?int}
+ */
+function fs_github_parse_link_header(?string $linkHeader, int $currentPage = 1): array
+{
+    if (!is_string($linkHeader) || trim($linkHeader) === '') {
+        return ['next_url' => null, 'next_page' => null];
+    }
+    foreach (explode(',', $linkHeader) as $segment) {
+        if (!preg_match('/<([^>]+)>\s*;([^,]*)/', trim($segment), $match)) {
+            continue;
+        }
+        $url = trim($match[1]);
+        $params = $match[2];
+        if (!preg_match('/\brel\s*=\s*"?([^";\s]+)"?/i', $params, $relMatch)) {
+            continue;
+        }
+        $rels = preg_split('/\s+/', strtolower(trim($relMatch[1]))) ?: [];
+        if (!in_array('next', $rels, true)) {
+            continue;
+        }
+        $parsed = parse_url($url);
+        if (!$parsed
+            || strtolower((string) ($parsed['scheme'] ?? '')) !== 'https'
+            || strtolower((string) ($parsed['host'] ?? '')) !== 'api.github.com') {
+            continue;
+        }
+        $nextPage = $currentPage + 1;
+        if (!empty($parsed['query'])) {
+            parse_str($parsed['query'], $q);
+            if (isset($q['page']) && ctype_digit((string) $q['page']) && (int) $q['page'] >= 1) {
+                $nextPage = (int) $q['page'];
+            }
+        }
+        return ['next_url' => $url, 'next_page' => $nextPage];
+    }
+    return ['next_url' => null, 'next_page' => null];
+}
+
+/**
+ * Validate explicit UTC ISO 8601 date range for GitHub historical backfill.
+ *
+ * @return array{since_iso: string, until_iso: string, since_epoch: int, until_epoch: int}
+ */
+function fs_github_validate_date_range(
+    string $sinceIso,
+    ?string $untilIso = null,
+    ?int $now = null,
+    int $maxRangeDays = 365
+): array {
+    $now ??= time();
+    $sinceTrim = trim($sinceIso);
+    if ($sinceTrim === '') {
+        throw new InvalidArgumentException('Tanggal awal (since) backfill wajib diisi dalam format UTC ISO 8601.');
+    }
+    try {
+        $sinceDt = new DateTimeImmutable($sinceTrim, new DateTimeZone('UTC'));
+    } catch (Throwable) {
+        throw new InvalidArgumentException('Format tanggal awal (since) tidak valid.');
+    }
+    $sinceEpoch = $sinceDt->getTimestamp();
+
+    $untilTrim = $untilIso !== null ? trim($untilIso) : '';
+    if ($untilTrim === '') {
+        $untilEpoch = $now;
+    } else {
+        try {
+            $untilDt = new DateTimeImmutable($untilTrim, new DateTimeZone('UTC'));
+        } catch (Throwable) {
+            throw new InvalidArgumentException('Format tanggal akhir (until) tidak valid.');
+        }
+        $untilEpoch = $untilDt->getTimestamp();
+    }
+
+    if ($sinceEpoch >= $untilEpoch) {
+        throw new InvalidArgumentException('Tanggal awal (since) harus lebih awal daripada tanggal akhir (until).');
+    }
+    if ($maxRangeDays > 0 && ($untilEpoch - $sinceEpoch) > ($maxRangeDays * 86400)) {
+        throw new InvalidArgumentException('Rentang backfill maksimal adalah ' . $maxRangeDays . ' hari.');
+    }
+
+    return [
+        'since_iso' => gmdate('Y-m-d\TH:i:s\Z', $sinceEpoch),
+        'until_iso' => gmdate('Y-m-d\TH:i:s\Z', $untilEpoch),
+        'since_epoch' => $sinceEpoch,
+        'until_epoch' => $untilEpoch,
+    ];
+}
+
 /**
  * Fetch a paginated GitHub REST API collection using per_page=100 and sequential page=1..N.
  * Fails explicitly on invalid structure, HTTP error, or if maxPages is reached with more pages remaining.
@@ -663,12 +895,57 @@ function fs_github_fetch_commit_detail(string $owner, string $repo, string $sha,
     return fs_github_http_get_with_token($url, $installationToken, $transport);
 }
 
-function fs_github_fetch_repository_commits(string $owner, string $repo, string $sinceIso, string $installationToken, ?callable $transport = null): array
-{
+function fs_github_fetch_repository_commits(
+    string $owner,
+    string $repo,
+    string $sinceIso,
+    string $installationToken,
+    ?callable $transport = null,
+    ?string $untilIso = null,
+    int $page = 1,
+    int $perPage = 100,
+    bool $withPaginationMeta = false
+): array {
+    $safePage = max(1, $page);
+    $safePerPage = min(100, max(1, $perPage));
+    $query = [
+        'since' => $sinceIso,
+        'per_page' => $safePerPage,
+        'page' => $safePage,
+    ];
+    if ($untilIso !== null && trim($untilIso) !== '') {
+        $query['until'] = trim($untilIso);
+    }
     $url = 'https://api.github.com/repos/' . rawurlencode($owner) . '/' . rawurlencode($repo)
-        . '/commits?since=' . rawurlencode($sinceIso) . '&per_page=100';
-    $data = fs_github_http_get_with_token($url, $installationToken, $transport);
-    return array_is_list($data) ? $data : [];
+        . '/commits?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986);
+
+    $resp = fs_github_http_get_with_headers($url, $installationToken, $transport);
+    $data = $resp['data'];
+    if (!array_is_list($data)) {
+        throw new RuntimeException('Respons daftar commit GitHub API tidak valid.');
+    }
+
+    if (!$withPaginationMeta) {
+        return $data;
+    }
+
+    $linkInfo = fs_github_parse_link_header($resp['headers']['link'] ?? null, $safePage);
+    $lastSha = null;
+    if ($data !== []) {
+        $lastItem = $data[count($data) - 1];
+        if (is_array($lastItem) && !empty($lastItem['sha'])) {
+            $lastSha = (string) $lastItem['sha'];
+        }
+    }
+
+    return [
+        'commits' => $data,
+        'page' => $safePage,
+        'per_page' => $safePerPage,
+        'has_more' => $linkInfo['next_url'] !== null,
+        'next_page' => $linkInfo['next_page'],
+        'last_commit_sha' => $lastSha,
+    ];
 }
 
 function fs_github_upsert_installation(PDO $pdo, array $installationPayload, string $status = 'active', ?string $installedByUserId = null): string
@@ -718,8 +995,8 @@ function fs_github_upsert_installation(PDO $pdo, array $installationPayload, str
             installed_by_user_id = COALESCE(EXCLUDED.installed_by_user_id, public.github_app_installations.installed_by_user_id),
             status = EXCLUDED.status,
             permissions = CASE
-                WHEN (EXCLUDED.permissions ? '_fairshare') THEN EXCLUDED.permissions
-                WHEN (public.github_app_installations.permissions ? '_fairshare')
+                WHEN jsonb_exists(EXCLUDED.permissions, '_fairshare') THEN EXCLUDED.permissions
+                WHEN jsonb_exists(public.github_app_installations.permissions, '_fairshare')
                     THEN EXCLUDED.permissions || jsonb_build_object('_fairshare', public.github_app_installations.permissions->'_fairshare')
                 ELSE EXCLUDED.permissions
             END,
@@ -1113,15 +1390,24 @@ function fs_github_acquire_sync_lock(PDO $pdo, string $repositoryUuid, string $l
     return $stmt->rowCount() === 1;
 }
 
-function fs_github_release_sync_lock(PDO $pdo, string $repositoryUuid, string $lockToken, string $status, ?string $headSha = null, ?string $errorCode = null): void
-{
+function fs_github_release_sync_lock(
+    PDO $pdo,
+    string $repositoryUuid,
+    string $lockToken,
+    string $status,
+    ?string $headSha = null,
+    ?string $errorCode = null,
+    bool $updateLastSuccess = true,
+    ?string $retryAfterIso = null
+): void {
     $stmt = $pdo->prepare(<<<'SQL'
         UPDATE public.github_sync_state
         SET sync_lock_token = NULL,
             sync_locked_until = NULL,
             sync_status = :status,
             last_seen_head_sha = COALESCE(:head_sha, last_seen_head_sha),
-            last_successful_sync_at = CASE WHEN :status = 'synced' THEN CURRENT_TIMESTAMP ELSE last_successful_sync_at END,
+            last_successful_sync_at = CASE WHEN CAST(:update_last_success AS INTEGER) = 1 THEN CURRENT_TIMESTAMP ELSE last_successful_sync_at END,
+            retry_after = CAST(:retry_after AS TIMESTAMPTZ),
             error_code = :error_code,
             updated_at = CURRENT_TIMESTAMP
         WHERE repository_id = CAST(:repository_id AS UUID)
@@ -1130,6 +1416,8 @@ function fs_github_release_sync_lock(PDO $pdo, string $repositoryUuid, string $l
     $stmt->execute([
         'status' => $status,
         'head_sha' => $headSha,
+        'update_last_success' => ($updateLastSuccess && $status === 'synced') ? 1 : 0,
+        'retry_after' => $retryAfterIso,
         'error_code' => $errorCode !== null ? mb_substr($errorCode, 0, 80) : null,
         'repository_id' => $repositoryUuid,
         'lock_token' => $lockToken,
@@ -1280,6 +1568,820 @@ function fs_github_sync_task(string $taskId, ?PDO $pdo = null, ?callable $transp
     } finally {
         fs_github_release_sync_lock($pdo, $repositoryUuid, $lockToken, $finalStatus, $headSha, $errorCode);
     }
+}
+
+/**
+ * Process one backfill batch of normalized GitHub commits:
+ * - New commits: normal V1 + Shadow V2 ingestion with detail fetch.
+ * - Existing commits with complete V2 metadata: skip detail fetch and skip insert.
+ * - Existing commits with missing or pending V2 metadata: controlled V2-only metadata enrichment
+ *   while preserving all WEI V1 columns and validation fields.
+ *
+ * @param array<int, array<string, mixed>> $normalizedCommits
+ * @param array<string, array<string, mixed>> $existingRowsByExtId Map [external_id => ['id' => string, 'raw_delta' => float, 'filtered_delta' => float, 'metadata' => array]]
+ * @return array{inserted:int,valid:int,unattributed:int,skipped_duplicates:int,enriched_v2:int,detail_fetches:int}
+ */
+function fs_github_backfill_process_page(
+    array $normalizedCommits,
+    array $taskContext,
+    array $existingRowsByExtId,
+    callable $authorResolver,
+    callable $validator,
+    callable $inserter,
+    callable $metadataUpdater,
+    string $repositoryFullName,
+    ?callable $detailFetcher = null,
+    int $maxDetailFetches = 25
+): array {
+    $newCommits = [];
+    $pendingEnrichRows = [];
+    $skippedDuplicates = 0;
+
+    foreach ($normalizedCommits as $commit) {
+        if (!is_array($commit)) {
+            continue;
+        }
+        $sha = strtolower(trim((string) ($commit['sha'] ?? '')));
+        if ($sha === '' || !preg_match('/^[0-9a-f]{7,64}$/', $sha)) {
+            continue;
+        }
+        $extId = 'github:commit:' . $sha;
+        if (!isset($existingRowsByExtId[$extId])) {
+            $newCommits[] = $commit;
+            continue;
+        }
+
+        $existing = $existingRowsByExtId[$extId];
+        $meta = is_array($existing['metadata'] ?? null) ? $existing['metadata'] : [];
+        $v2 = is_array($meta['_fairshare_validation_v2'] ?? null) ? $meta['_fairshare_validation_v2'] : null;
+        $v2Status = $v2 !== null ? strtolower(trim((string) ($v2['shadow_status'] ?? 'pending'))) : 'missing';
+
+        if ($v2 !== null && $v2Status !== 'pending') {
+            $skippedDuplicates++;
+            continue;
+        }
+
+        $pendingEnrichRows[] = [
+            'commit' => $commit,
+            'sha' => $sha,
+            'external_id' => $extId,
+            'existing' => $existing,
+            'metadata' => $meta,
+        ];
+    }
+
+    $detailFetches = 0;
+    $countedDetailFetcher = $detailFetcher === null
+        ? null
+        : static function (string $sha) use ($detailFetcher, &$detailFetches, $maxDetailFetches): ?array {
+            if ($detailFetches >= $maxDetailFetches) {
+                return null;
+            }
+            $detailFetches++;
+            return $detailFetcher($sha);
+        };
+
+    $ingestStats = $newCommits !== []
+        ? fs_github_ingest_commits(
+            $newCommits,
+            $taskContext,
+            $authorResolver,
+            $validator,
+            $inserter,
+            $repositoryFullName,
+            null,
+            $countedDetailFetcher,
+            $maxDetailFetches
+        )
+        : ['inserted' => 0, 'valid' => 0, 'unattributed' => 0, 'skipped_duplicates' => 0];
+
+    $enrichedV2 = 0;
+    if ($pendingEnrichRows !== []) {
+        $v2Inputs = [];
+        $enrichMetaByExt = [];
+        foreach ($pendingEnrichRows as $item) {
+            $sha = $item['sha'];
+            $extId = $item['external_id'];
+            $meta = $item['metadata'];
+            $existing = $item['existing'];
+            $commit = $item['commit'];
+
+            $v1Status = strtolower(trim((string) ($meta['validation_status'] ?? 'rejected')));
+            $v1Filt = (float) ($existing['filtered_delta'] ?? 0.0);
+            $v1Valid = in_array($v1Status, ['valid', 'verified', 'terverifikasi'], true) && $v1Filt > 0;
+
+            $commitDetail = is_array($commit['detail'] ?? null) ? $commit['detail'] : null;
+            if ($commitDetail === null && $v1Valid && $countedDetailFetcher !== null) {
+                try {
+                    $fetched = $countedDetailFetcher($sha);
+                    $commitDetail = is_array($fetched) ? $fetched : null;
+                } catch (Throwable) {
+                    $commitDetail = null;
+                }
+            }
+
+            $v2Inputs[] = [
+                'source' => 'github',
+                'external_id' => $extId,
+                'task_id' => (string) ($taskContext['task_id'] ?? ''),
+                'user_id' => $existing['user_id'] ?? null,
+                'repository' => $repositoryFullName,
+                'activity_timestamp' => (string) ($existing['activity_timestamp'] ?? ($commit['timestamp'] ?? '')),
+                'commit_message' => (string) ($commit['message'] ?? ''),
+                'commit_detail' => $commitDetail,
+                'v1_validation' => [
+                    'is_valid' => $v1Valid,
+                    'validation_status' => $v1Status,
+                    'validation_reason' => $meta['validation_reason'] ?? null,
+                ],
+            ];
+            $enrichMetaByExt[$extId] = [
+                'row_id' => (string) ($existing['id'] ?? ''),
+                'metadata' => $meta,
+            ];
+        }
+
+        $v2Map = $v2Inputs !== [] ? fs_v2_evaluate_batch($v2Inputs) : [];
+        foreach ($enrichMetaByExt as $extId => $target) {
+            if (!isset($v2Map[$extId]) || $target['row_id'] === '') {
+                continue;
+            }
+            $updatedMeta = $target['metadata'];
+            $updatedMeta['_fairshare_validation_v2'] = $v2Map[$extId];
+            $metadataUpdater($target['row_id'], $updatedMeta);
+            $enrichedV2++;
+        }
+    }
+
+    return [
+        'inserted' => (int) $ingestStats['inserted'],
+        'valid' => (int) $ingestStats['valid'],
+        'unattributed' => (int) $ingestStats['unattributed'],
+        'skipped_duplicates' => $skippedDuplicates + (int) $ingestStats['skipped_duplicates'],
+        'enriched_v2' => $enrichedV2,
+        'detail_fetches' => $detailFetches,
+    ];
+}
+
+/**
+ * Check whether public.github_sync_state.backfill_state (migration 010) is available.
+ */
+function fs_github_backfill_state_available(PDO $pdo): bool
+{
+    static $cache = [];
+    $key = spl_object_id($pdo);
+    if (array_key_exists($key, $cache)) {
+        return $cache[$key];
+    }
+    try {
+        $stmt = $pdo->query("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'github_sync_state' AND column_name = 'backfill_state'");
+        $cache[$key] = $stmt !== false && (int) $stmt->fetchColumn() === 1;
+    } catch (Throwable) {
+        $cache[$key] = false;
+    }
+    return $cache[$key];
+}
+
+/**
+ * Atomically persist historical backfill cursor to public.github_sync_state while holding sync_lock_token.
+ * Never stores tokens or secrets and never alters last_successful_sync_at.
+ */
+function fs_github_save_backfill_state(PDO $pdo, string $repositoryUuid, string $lockToken, array $state): void
+{
+    if (!fs_github_backfill_state_available($pdo)) {
+        return;
+    }
+    $cleanState = [
+        'version' => 1,
+        'status' => (string) ($state['status'] ?? 'running'),
+        'run_id' => (string) ($state['run_id'] ?? ''),
+        'since_iso' => (string) ($state['since_iso'] ?? ''),
+        'until_iso' => (string) ($state['until_iso'] ?? ''),
+        'next_page' => isset($state['next_page']) && $state['next_page'] !== null ? (int) $state['next_page'] : null,
+        'last_commit_sha' => isset($state['last_commit_sha']) && $state['last_commit_sha'] !== null ? (string) $state['last_commit_sha'] : null,
+        'pages_completed' => (int) ($state['pages_completed'] ?? 0),
+        'inserted' => (int) ($state['inserted'] ?? 0),
+        'skipped_duplicates' => (int) ($state['skipped_duplicates'] ?? 0),
+        'unattributed' => (int) ($state['unattributed'] ?? 0),
+        'enriched_v2' => (int) ($state['enriched_v2'] ?? 0),
+        'retry_after_at' => isset($state['retry_after_at']) && $state['retry_after_at'] !== null ? (string) $state['retry_after_at'] : null,
+        'updated_at' => gmdate('Y-m-d\TH:i:s\Z'),
+        'error_code' => isset($state['error_code']) && $state['error_code'] !== null ? (string) $state['error_code'] : null,
+    ];
+    $stmt = $pdo->prepare(<<<'SQL'
+        UPDATE public.github_sync_state
+        SET backfill_state = CAST(:backfill_state AS JSONB),
+            updated_at = CURRENT_TIMESTAMP
+        WHERE repository_id = CAST(:repository_id AS UUID)
+          AND sync_lock_token = CAST(:lock_token AS UUID)
+    SQL);
+    $stmt->execute([
+        'backfill_state' => json_encode($cleanState, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+        'repository_id' => $repositoryUuid,
+        'lock_token' => $lockToken,
+    ]);
+}
+
+/**
+ * Safely read persisted backfill_state for a GitHub task.
+ */
+function fs_github_get_backfill_state(PDO $pdo, string $taskId): ?array
+{
+    if (!valid_uuid($taskId) || !fs_github_backfill_state_available($pdo)) {
+        return null;
+    }
+    $stmt = $pdo->prepare(<<<'SQL'
+        SELECT gss.backfill_state::text AS backfill_state
+        FROM public.github_repositories gr
+        JOIN public.github_sync_state gss ON gss.repository_id = gr.id
+        WHERE gr.task_id = CAST(:task_id AS UUID)
+        LIMIT 1
+    SQL);
+    $stmt->execute(['task_id' => $taskId]);
+    $raw = $stmt->fetchColumn();
+    if (!is_string($raw) || trim($raw) === '') {
+        return null;
+    }
+    $decoded = json_decode($raw, true);
+    return is_array($decoded) && $decoded !== [] ? $decoded : null;
+}
+
+/**
+ * Safely cancel an active/paused backfill while preserving cursor so it can be resumed later.
+ */
+function fs_github_cancel_backfill(string $taskId, ?PDO $pdo = null): array
+{
+    if (!valid_uuid($taskId)) {
+        throw new InvalidArgumentException('ID tugas tidak valid.');
+    }
+    $pdo = $pdo ?? require_db();
+    $state = fs_github_get_backfill_state($pdo, $taskId);
+    if (!$state) {
+        throw new RuntimeException('Belum ada proses backfill untuk tugas ini.');
+    }
+    if (($state['status'] ?? '') === 'completed') {
+        return $state;
+    }
+    $state['status'] = 'cancelled';
+    $state['updated_at'] = gmdate('Y-m-d\TH:i:s\Z');
+    $stmt = $pdo->prepare(<<<'SQL'
+        UPDATE public.github_sync_state gss
+        SET backfill_state = CAST(:backfill_state AS JSONB),
+            updated_at = CURRENT_TIMESTAMP
+        FROM public.github_repositories gr
+        WHERE gss.repository_id = gr.id
+          AND gr.task_id = CAST(:task_id AS UUID)
+          AND (gss.sync_lock_token IS NULL OR gss.sync_locked_until < CURRENT_TIMESTAMP)
+    SQL);
+    $stmt->execute([
+        'backfill_state' => json_encode($state, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+        'task_id' => $taskId,
+    ]);
+    return $state;
+}
+
+/**
+ * Execute one paginated historical backfill batch for a GitHub task.
+ * Supports mode: 'start', 'resume', and 'completed'.
+ * Preserves sync_from and last_successful_sync_at used by incremental sync.
+ *
+ * @return array<string, mixed>
+ */
+function fs_github_backfill_task(
+    string $taskId,
+    ?string $sinceIso = null,
+    ?string $untilIso = null,
+    int $page = 1,
+    int $batchSize = 25,
+    ?PDO $pdo = null,
+    ?callable $transport = null,
+    string $mode = 'start',
+    ?string $expectedRunId = null
+): array {
+    if (!valid_uuid($taskId)) {
+        throw new InvalidArgumentException('ID tugas tidak valid.');
+    }
+    $mode = strtolower(trim($mode));
+    if (!in_array($mode, ['start', 'resume', 'completed'], true)) {
+        throw new InvalidArgumentException('Mode backfill tidak valid.');
+    }
+    $safeBatch = min(25, max(1, $batchSize));
+
+    $pdo = $pdo ?? require_db();
+    require_once FS_ROOT . '/includes/telemetry_validator.php';
+
+    $hasBackfillStateCol = fs_github_backfill_state_available($pdo);
+    $backfillSelect = $hasBackfillStateCol ? ", gss.backfill_state::text AS backfill_state, gss.retry_after::text AS db_retry_after" : ", '{}' AS backfill_state, gss.retry_after::text AS db_retry_after";
+
+    $repoStmt = $pdo->prepare("
+        SELECT
+            gr.id::text AS repository_uuid,
+            gr.owner_login,
+            gr.repository_name,
+            gr.full_name,
+            gr.status AS repo_status,
+            gai.github_installation_id,
+            gai.status AS installation_status
+            {$backfillSelect}
+        FROM public.github_repositories gr
+        JOIN public.github_app_installations gai ON gai.id = gr.installation_id
+        LEFT JOIN public.github_sync_state gss ON gss.repository_id = gr.id
+        WHERE gr.task_id = CAST(:task_id AS UUID)
+        LIMIT 1
+    ");
+    $repoStmt->execute(['task_id' => $taskId]);
+    $repoRow = $repoStmt->fetch(PDO::FETCH_ASSOC);
+    if (!$repoRow) {
+        fs_github_link_task_repository($pdo, $taskId, $transport);
+        $repoStmt->execute(['task_id' => $taskId]);
+        $repoRow = $repoStmt->fetch(PDO::FETCH_ASSOC);
+        if (!$repoRow) {
+            throw new RuntimeException('Repository GitHub gagal dihubungkan.');
+        }
+    }
+    if (($repoRow['installation_status'] ?? '') !== 'active' || ($repoRow['repo_status'] ?? '') !== 'active') {
+        throw new RuntimeException('Instalasi atau akses repository GitHub App sedang tidak aktif.');
+    }
+
+    $taskContext = fs_fetch_task_validation_context($taskId, $pdo);
+    if (!$taskContext || ($taskContext['task_type'] ?? '') !== 'github') {
+        throw new RuntimeException('Konteks tugas GitHub tidak valid.');
+    }
+
+    $storedState = json_decode((string) ($repoRow['backfill_state'] ?? '{}'), true);
+    if (!is_array($storedState)) {
+        $storedState = [];
+    }
+
+    if ($mode === 'completed') {
+        if (($storedState['status'] ?? '') !== 'completed') {
+            throw new RuntimeException('Backfill belum berstatus selesai.');
+        }
+        return $storedState + ['already_completed' => true, 'has_more' => false];
+    }
+
+    if ($mode === 'resume') {
+        if ($storedState === [] || empty($storedState['since_iso']) || empty($storedState['until_iso'])) {
+            throw new RuntimeException('Cursor backfill tidak ditemukan di database. Mulai backfill baru.');
+        }
+        if (($storedState['status'] ?? '') === 'completed') {
+            return $storedState + ['already_completed' => true, 'has_more' => false];
+        }
+        if ($expectedRunId !== null && ($storedState['run_id'] ?? '') !== $expectedRunId) {
+            throw new RuntimeException('Run ID backfill tidak cocok dengan state database.');
+        }
+        $retryCheck = (string) ($storedState['retry_after_at'] ?? ($repoRow['db_retry_after'] ?? ''));
+        if ($retryCheck !== '') {
+            $retryEpoch = strtotime($retryCheck);
+            if ($retryEpoch !== false && $retryEpoch > time()) {
+                $waitSec = max(1, $retryEpoch - time());
+                throw new FsGitHubRateLimitException(
+                    'Rate limit GitHub masih berlaku. Lanjutkan backfill setelah ' . gmdate('Y-m-d\TH:i:s\Z', $retryEpoch) . '.',
+                    429,
+                    $waitSec,
+                    gmdate('Y-m-d\TH:i:s\Z', $retryEpoch)
+                );
+            }
+        }
+        $range = fs_github_validate_date_range((string) $storedState['since_iso'], (string) $storedState['until_iso']);
+        $safePage = max(1, (int) ($storedState['next_page'] ?? 1));
+        $runId = (string) ($storedState['run_id'] ?? '');
+        $cumPages = (int) ($storedState['pages_completed'] ?? 0);
+        $cumInserted = (int) ($storedState['inserted'] ?? 0);
+        $cumSkipped = (int) ($storedState['skipped_duplicates'] ?? 0);
+        $cumUnattr = (int) ($storedState['unattributed'] ?? 0);
+        $cumEnriched = (int) ($storedState['enriched_v2'] ?? 0);
+        $lastSha = $storedState['last_commit_sha'] ?? null;
+    } else {
+        $range = fs_github_validate_date_range((string) ($sinceIso ?? ''), $untilIso);
+        $safePage = max(1, $page);
+        $runId = sprintf(
+            '%04x%04x-%04x-%04x-%04x-%04x%04x%04x',
+            random_int(0, 0xffff), random_int(0, 0xffff),
+            random_int(0, 0xffff),
+            random_int(0, 0x0fff) | 0x4000,
+            random_int(0, 0x3fff) | 0x8000,
+            random_int(0, 0xffff), random_int(0, 0xffff), random_int(0, 0xffff)
+        );
+        $cumPages = 0;
+        $cumInserted = 0;
+        $cumSkipped = 0;
+        $cumUnattr = 0;
+        $cumEnriched = 0;
+        $lastSha = null;
+    }
+
+    $lockToken = sprintf(
+        '%04x%04x-%04x-%04x-%04x-%04x%04x%04x',
+        random_int(0, 0xffff), random_int(0, 0xffff),
+        random_int(0, 0xffff),
+        random_int(0, 0x0fff) | 0x4000,
+        random_int(0, 0x3fff) | 0x8000,
+        random_int(0, 0xffff), random_int(0, 0xffff), random_int(0, 0xffff)
+    );
+    $repositoryUuid = (string) $repoRow['repository_uuid'];
+    if (!fs_github_acquire_sync_lock($pdo, $repositoryUuid, $lockToken)) {
+        throw new RuntimeException('Sinkronisasi atau backfill repository GitHub sedang berjalan. Tunggu beberapa saat.');
+    }
+
+    $currentBackfillState = [
+        'version' => 1,
+        'status' => 'running',
+        'run_id' => $runId,
+        'since_iso' => $range['since_iso'],
+        'until_iso' => $range['until_iso'],
+        'next_page' => $safePage,
+        'last_commit_sha' => $lastSha,
+        'pages_completed' => $cumPages,
+        'inserted' => $cumInserted,
+        'skipped_duplicates' => $cumSkipped,
+        'unattributed' => $cumUnattr,
+        'enriched_v2' => $cumEnriched,
+        'retry_after_at' => null,
+        'error_code' => null,
+    ];
+    fs_github_save_backfill_state($pdo, $repositoryUuid, $lockToken, $currentBackfillState);
+
+    $finalStatus = 'error';
+    $errorCode = 'GITHUB_BACKFILL_ERROR';
+    $retryAfterIso = null;
+
+    try {
+        $appConfig = fs_github_app_config();
+        $tokenInfo = fs_github_create_installation_token((int) $repoRow['github_installation_id'], $appConfig, $transport);
+        $token = $tokenInfo['token'];
+
+        try {
+            $pageResult = fs_github_fetch_repository_commits(
+                (string) $repoRow['owner_login'],
+                (string) $repoRow['repository_name'],
+                $range['since_iso'],
+                $token,
+                $transport,
+                $range['until_iso'],
+                $safePage,
+                $safeBatch,
+                true
+            );
+
+            $normalizedCommits = [];
+            $extIds = [];
+            foreach ($pageResult['commits'] as $item) {
+                if (!is_array($item) || empty($item['sha'])) {
+                    continue;
+                }
+                $sha = strtolower(trim((string) $item['sha']));
+                $commitData = is_array($item['commit'] ?? null) ? $item['commit'] : [];
+                $authorMeta = is_array($commitData['author'] ?? null) ? $commitData['author'] : [];
+                $committerMeta = is_array($commitData['committer'] ?? null) ? $commitData['committer'] : [];
+                $authorObj = is_array($item['author'] ?? null) ? $item['author'] : [];
+                $normalizedCommits[] = [
+                    'sha' => $sha,
+                    'timestamp' => (string) ($authorMeta['date'] ?? ($committerMeta['date'] ?? '')),
+                    'author_github_id' => $authorObj['id'] ?? null,
+                    'message' => (string) ($commitData['message'] ?? ''),
+                ];
+                $extIds[] = 'github:commit:' . $sha;
+            }
+
+            $existingByExt = [];
+            if ($extIds !== []) {
+                $placeholders = [];
+                $qParams = ['task_id' => $taskId];
+                foreach ($extIds as $i => $ext) {
+                    $ph = ':ext_' . $i;
+                    $placeholders[] = $ph;
+                    $qParams['ext_' . $i] = $ext;
+                }
+                $exStmt = $pdo->prepare("
+                    SELECT id::text AS id, user_id::text AS user_id, external_id, activity_timestamp::text AS activity_timestamp, raw_delta, filtered_delta, metadata::text AS metadata_json
+                    FROM public.telemetry_logs
+                    WHERE task_id = CAST(:task_id AS UUID)
+                      AND source = 'github'
+                      AND external_id IN (" . implode(', ', $placeholders) . ")
+                ");
+                $exStmt->execute($qParams);
+                foreach ($exStmt->fetchAll(PDO::FETCH_ASSOC) as $exRow) {
+                    $meta = json_decode((string) ($exRow['metadata_json'] ?? '{}'), true);
+                    $existingByExt[(string) $exRow['external_id']] = [
+                        'id' => (string) $exRow['id'],
+                        'user_id' => $exRow['user_id'] ?? null,
+                        'activity_timestamp' => (string) ($exRow['activity_timestamp'] ?? ''),
+                        'raw_delta' => (float) ($exRow['raw_delta'] ?? 0.0),
+                        'filtered_delta' => (float) ($exRow['filtered_delta'] ?? 0.0),
+                        'metadata' => is_array($meta) ? $meta : [],
+                    ];
+                }
+            }
+
+            $detailFetcher = static fn(string $sha): ?array => fs_github_fetch_commit_detail(
+                (string) $repoRow['owner_login'],
+                (string) $repoRow['repository_name'],
+                $sha,
+                $token,
+                $transport
+            );
+
+            $metadataUpdater = static function (string $rowId, array $updatedMeta) use ($pdo): void {
+                $upd = $pdo->prepare("UPDATE public.telemetry_logs SET metadata = CAST(:metadata AS JSONB) WHERE id = CAST(:id AS UUID)");
+                $upd->execute([
+                    'metadata' => json_encode($updatedMeta, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+                    'id' => $rowId,
+                ]);
+            };
+
+            $stats = fs_github_backfill_process_page(
+                $normalizedCommits,
+                $taskContext,
+                $existingByExt,
+                static fn(string $gid): ?string => fs_github_resolve_verified_user_id($pdo, $gid),
+                static fn(array $event, array $ctx): array => fs_validate_telemetry_event($event, $ctx, $pdo),
+                static fn(array $row): int => fs_github_insert_telemetry_row($pdo, $row),
+                $metadataUpdater,
+                (string) $repoRow['full_name'],
+                $detailFetcher,
+                $safeBatch
+            );
+        } finally {
+            unset($token);
+        }
+
+        $hasMore = (bool) $pageResult['has_more'];
+        $finalStatus = $hasMore ? 'partial' : 'synced';
+        $errorCode = null;
+        $nextPage = $hasMore ? (int) $pageResult['next_page'] : null;
+
+        $completedState = [
+            'version' => 1,
+            'status' => $hasMore ? 'has_more' : 'completed',
+            'run_id' => $runId,
+            'since_iso' => $range['since_iso'],
+            'until_iso' => $range['until_iso'],
+            'next_page' => $nextPage,
+            'last_commit_sha' => $pageResult['last_commit_sha'] ?? $lastSha,
+            'pages_completed' => $cumPages + 1,
+            'inserted' => $cumInserted + (int) $stats['inserted'],
+            'skipped_duplicates' => $cumSkipped + (int) $stats['skipped_duplicates'],
+            'unattributed' => $cumUnattr + (int) $stats['unattributed'],
+            'enriched_v2' => $cumEnriched + (int) $stats['enriched_v2'],
+            'retry_after_at' => null,
+            'error_code' => null,
+        ];
+        fs_github_save_backfill_state($pdo, $repositoryUuid, $lockToken, $completedState);
+
+        return $stats + [
+            'status' => $completedState['status'],
+            'run_id' => $runId,
+            'since_iso' => $range['since_iso'],
+            'until_iso' => $range['until_iso'],
+            'page' => $pageResult['page'],
+            'per_page' => $pageResult['per_page'],
+            'has_more' => $hasMore,
+            'next_page' => $nextPage,
+            'last_commit_sha' => $completedState['last_commit_sha'],
+            'pages_completed' => $completedState['pages_completed'],
+        ];
+    } catch (FsGitHubRateLimitException $e) {
+        $finalStatus = 'error';
+        $errorCode = 'RATE_LIMITED';
+        $retryAfterIso = $e->getRetryAfterAt();
+        $currentBackfillState['status'] = 'rate_limited';
+        $currentBackfillState['error_code'] = 'RATE_LIMITED';
+        $currentBackfillState['retry_after_at'] = $retryAfterIso;
+        fs_github_save_backfill_state($pdo, $repositoryUuid, $lockToken, $currentBackfillState);
+
+        return [
+            'status' => 'rate_limited',
+            'run_id' => $runId,
+            'error_code' => 'RATE_LIMITED',
+            'http_status' => $e->getHttpStatus(),
+            'retry_after_seconds' => $e->getRetryAfterSeconds(),
+            'retry_after_at' => $retryAfterIso,
+            'since_iso' => $range['since_iso'],
+            'until_iso' => $range['until_iso'],
+            'page' => $safePage,
+            'per_page' => $safeBatch,
+            'has_more' => true,
+            'next_page' => $safePage,
+            'last_commit_sha' => $lastSha,
+            'inserted' => 0,
+            'valid' => 0,
+            'unattributed' => 0,
+            'skipped_duplicates' => 0,
+            'enriched_v2' => 0,
+            'detail_fetches' => 0,
+        ];
+    } catch (Throwable $e) {
+        $currentBackfillState['status'] = 'error';
+        $currentBackfillState['error_code'] = 'GITHUB_BACKFILL_ERROR';
+        fs_github_save_backfill_state($pdo, $repositoryUuid, $lockToken, $currentBackfillState);
+        throw $e;
+    } finally {
+        fs_github_release_sync_lock($pdo, $repositoryUuid, $lockToken, $finalStatus, null, $errorCode, false, $retryAfterIso);
+    }
+}
+
+/**
+ * Read-only preview of GitHub contributors & commits for a historical backfill date range.
+ * Never writes telemetry, never modifies backfill_state or last_successful_sync_at, and
+ * strictly attributes contributors only via verified numeric GitHub user IDs.
+ *
+ * @return array<string, mixed>
+ */
+function fs_github_preview_backfill(
+    string $taskId,
+    string $sinceIso,
+    ?string $untilIso = null,
+    int $page = 1,
+    int $batchSize = 25,
+    ?PDO $pdo = null,
+    ?callable $transport = null
+): array {
+    if (!valid_uuid($taskId)) {
+        throw new InvalidArgumentException('ID tugas tidak valid.');
+    }
+    $range = fs_github_validate_date_range($sinceIso, $untilIso);
+    $safePage = max(1, $page);
+    $safeBatch = min(25, max(1, $batchSize));
+
+    $pdo = $pdo ?? require_db();
+    require_once FS_ROOT . '/includes/telemetry_validator.php';
+
+    $repoStmt = $pdo->prepare("
+        SELECT
+            gr.owner_login,
+            gr.repository_name,
+            gr.full_name,
+            gr.status AS repo_status,
+            gai.github_installation_id,
+            gai.status AS installation_status
+        FROM public.github_repositories gr
+        JOIN public.github_app_installations gai ON gai.id = gr.installation_id
+        WHERE gr.task_id = CAST(:task_id AS UUID)
+        LIMIT 1
+    ");
+    $repoStmt->execute(['task_id' => $taskId]);
+    $repoRow = $repoStmt->fetch(PDO::FETCH_ASSOC);
+    if (!$repoRow || ($repoRow['installation_status'] ?? '') !== 'active' || ($repoRow['repo_status'] ?? '') !== 'active') {
+        throw new RuntimeException('Repository atau instalasi GitHub App belum aktif untuk tugas ini.');
+    }
+
+    $taskContext = fs_fetch_task_validation_context($taskId, $pdo);
+    if (!$taskContext || ($taskContext['task_type'] ?? '') !== 'github') {
+        throw new RuntimeException('Konteks tugas GitHub tidak valid.');
+    }
+    $memberIds = array_map('strtolower', (array) ($taskContext['member_ids'] ?? []));
+
+    $userNameStmt = $pdo->prepare("
+        SELECT u.id::text AS id, u.name
+        FROM public.group_members gm
+        JOIN public.users u ON u.id = gm.user_id
+        WHERE gm.group_id = CAST(:group_id AS UUID)
+    ");
+    $userNameStmt->execute(['group_id' => (string) $taskContext['group_id']]);
+    $userNames = [];
+    foreach ($userNameStmt->fetchAll(PDO::FETCH_ASSOC) as $ur) {
+        $userNames[strtolower((string) $ur['id'])] = (string) $ur['name'];
+    }
+
+    $appConfig = fs_github_app_config();
+    $tokenInfo = fs_github_create_installation_token((int) $repoRow['github_installation_id'], $appConfig, $transport);
+    $token = $tokenInfo['token'];
+
+    try {
+        $pageResult = fs_github_fetch_repository_commits(
+            (string) $repoRow['owner_login'],
+            (string) $repoRow['repository_name'],
+            $range['since_iso'],
+            $token,
+            $transport,
+            $range['until_iso'],
+            $safePage,
+            $safeBatch,
+            true
+        );
+    } finally {
+        unset($token);
+    }
+
+    $commits = is_array($pageResult['commits'] ?? null) ? $pageResult['commits'] : [];
+    $extIds = [];
+    foreach ($commits as $item) {
+        if (is_array($item) && !empty($item['sha'])) {
+            $extIds[] = 'github:commit:' . strtolower(trim((string) $item['sha']));
+        }
+    }
+
+    $existingExt = [];
+    if ($extIds !== []) {
+        $placeholders = [];
+        $qParams = ['task_id' => $taskId];
+        foreach ($extIds as $i => $ext) {
+            $ph = ':pext_' . $i;
+            $placeholders[] = $ph;
+            $qParams['pext_' . $i] = $ext;
+        }
+        $exStmt = $pdo->prepare("
+            SELECT external_id
+            FROM public.telemetry_logs
+            WHERE task_id = CAST(:task_id AS UUID)
+              AND source = 'github'
+              AND external_id IN (" . implode(', ', $placeholders) . ")
+        ");
+        $exStmt->execute($qParams);
+        foreach ($exStmt->fetchAll(PDO::FETCH_COLUMN) as $ex) {
+            $existingExt[(string) $ex] = true;
+        }
+    }
+
+    $verifiedLinked = [];
+    $unlinkedGithub = [];
+    $bots = [];
+    $noVerifiedAuthorCount = 0;
+    $alreadyImportedCount = 0;
+    $newCommitsCount = 0;
+    $resolvedCache = [];
+
+    foreach ($commits as $item) {
+        if (!is_array($item) || empty($item['sha'])) {
+            continue;
+        }
+        $sha = strtolower(trim((string) $item['sha']));
+        $extId = 'github:commit:' . $sha;
+        if (isset($existingExt[$extId])) {
+            $alreadyImportedCount++;
+        } else {
+            $newCommitsCount++;
+        }
+
+        $authorObj = is_array($item['author'] ?? null) ? $item['author'] : null;
+        $rawAuthorId = $authorObj['id'] ?? null;
+        if ($authorObj === null || $rawAuthorId === null || $rawAuthorId === '') {
+            $noVerifiedAuthorCount++;
+            continue;
+        }
+
+        $authorLogin = trim((string) ($authorObj['login'] ?? 'unknown'));
+        $authorType = trim((string) ($authorObj['type'] ?? 'User'));
+        $isBot = strcasecmp($authorType, 'Bot') === 0 || str_ends_with(strtolower($authorLogin), '[bot]');
+        $gid = fs_github_normalize_user_id($rawAuthorId);
+
+        if ($isBot) {
+            if (!isset($bots[$gid])) {
+                $bots[$gid] = ['github_user_id' => $gid, 'github_login' => $authorLogin, 'commits' => 0];
+            }
+            $bots[$gid]['commits']++;
+            continue;
+        }
+
+        if (!array_key_exists($gid, $resolvedCache)) {
+            $resolvedCache[$gid] = fs_github_resolve_verified_user_id($pdo, $gid);
+        }
+        $fsUserId = $resolvedCache[$gid];
+
+        if ($fsUserId !== null && in_array(strtolower($fsUserId), $memberIds, true)) {
+            $key = strtolower($fsUserId);
+            if (!isset($verifiedLinked[$key])) {
+                $verifiedLinked[$key] = [
+                    'user_id' => $fsUserId,
+                    'name' => $userNames[$key] ?? 'Anggota',
+                    'github_user_id' => $gid,
+                    'github_login' => $authorLogin,
+                    'commits' => 0,
+                ];
+            }
+            $verifiedLinked[$key]['commits']++;
+        } else {
+            if (!isset($unlinkedGithub[$gid])) {
+                $unlinkedGithub[$gid] = [
+                    'github_user_id' => $gid,
+                    'github_login' => $authorLogin,
+                    'commits' => 0,
+                    'note' => $fsUserId !== null
+                        ? 'Terhubung ke pengguna di luar anggota kelompok (unattributed untuk tugas ini)'
+                        : 'Belum menghubungkan GitHub di FairShare (berpotensi unattributed sampai account linking terverifikasi)',
+                ];
+            }
+            $unlinkedGithub[$gid]['commits']++;
+        }
+    }
+
+    return [
+        'repository' => (string) $repoRow['full_name'],
+        'since_iso' => $range['since_iso'],
+        'until_iso' => $range['until_iso'],
+        'page' => $pageResult['page'],
+        'per_page' => $pageResult['per_page'],
+        'has_more' => (bool) $pageResult['has_more'],
+        'commits_in_page' => count($commits),
+        'new_commits_count' => $newCommitsCount,
+        'already_imported_count' => $alreadyImportedCount,
+        'verified_linked' => array_values($verifiedLinked),
+        'unlinked_github' => array_values($unlinkedGithub),
+        'bots' => array_values($bots),
+        'no_verified_author_count' => $noVerifiedAuthorCount,
+        'generated_at' => gmdate('Y-m-d\TH:i:s\Z'),
+    ];
 }
 
 function fs_github_handle_webhook_event(
