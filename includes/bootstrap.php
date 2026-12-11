@@ -25,6 +25,7 @@ require_once __DIR__ . '/telemetry_validator.php';
 require_once __DIR__ . '/contribution_engine.php';
 require_once __DIR__ . '/analytics.php';
 require_once __DIR__ . '/validation_v2.php';
+require_once __DIR__ . '/shadow_v2_analytics.php';
 
 define('APP_NAME', 'FairShare');
 if (!defined('FS_ROOT')) {

@@ -29,6 +29,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = (string) ($_POST['action'] ?? '');
 
     try {
+        if (!$canManageResource) {
+            http_response_code(403);
+            throw new RuntimeException('Hanya dosen pengampu atau Project Manager kelompok yang dapat mengelola atau menghapus tugas.');
+        }
+
         if ($action === 'delete_task') {
             $pdo = require_db();
             $pdo->beginTransaction();
@@ -44,10 +49,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             log_activity('Tugas dihapus', (string) $task['title'], 'warning');
             flash('Tugas <b>' . e($task['title']) . '</b> berhasil dihapus.');
             redirect('tasks.php');
-        }
-
-        if (!$canManageResource) {
-            throw new RuntimeException('Hanya dosen pengampu atau Project Manager kelompok yang dapat mengatur resource tugas.');
         }
 
         if ($action === 'save_resource') {
@@ -205,16 +206,20 @@ $taskStatusDb = db_task_status($taskStatus);
 layout_start('Detail Tugas: ' . $task['title'], 'tasks');
 
 $headerActions = '<div style="display:flex; align-items:center; gap:8px;">'
-    . '<a class="btn secondary" href="tasks.php">← Kembali ke Tugas</a>'
-    . '<form method="post" style="display:inline;" onsubmit="return confirm(\'Apakah kamu yakin ingin menghapus tugas ini? Data telemetry terkait juga akan dibersihkan.\');">'
-    . '<input type="hidden" name="csrf" value="' . e(csrf_token()) . '">'
-    . '<input type="hidden" name="task_id" value="' . e($taskId) . '">'
-    . '<input type="hidden" name="action" value="delete_task">'
-    . '<button class="btn danger" type="submit" style="display:inline-flex; align-items:center; gap:5px;">'
-    . '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>'
-    . 'Hapus Tugas</button>'
-    . '</form>'
-    . '</div>';
+    . '<a class="btn secondary" href="tasks.php">← Kembali ke Tugas</a>';
+
+if ($canManageResource) {
+    $headerActions .= '<form method="post" style="display:inline;" onsubmit="return confirm(\'Apakah kamu yakin ingin menghapus tugas ini? Data telemetry terkait juga akan dibersihkan.\');">'
+        . '<input type="hidden" name="csrf" value="' . e(csrf_token()) . '">'
+        . '<input type="hidden" name="task_id" value="' . e($taskId) . '">'
+        . '<input type="hidden" name="action" value="delete_task">'
+        . '<button class="btn danger" type="submit" style="display:inline-flex; align-items:center; gap:5px;">'
+        . '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>'
+        . 'Hapus Tugas</button>'
+        . '</form>';
+}
+
+$headerActions .= '</div>';
 
 page_heading(
     'SMART ASSIGNMENT / DETAIL TUGAS',

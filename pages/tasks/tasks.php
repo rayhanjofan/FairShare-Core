@@ -304,8 +304,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $task = $taskStmt->fetch(PDO::FETCH_ASSOC);
 
                 $allowedGroups = array_map('strtolower', array_column($groups, 'id'));
+                $taskGroup = $task ? group_by_id((string) $task['group_id']) : null;
                 if (!$task || !in_array(strtolower((string) $task['group_id']), $allowedGroups, true)) {
+                    http_response_code(403);
                     $error = 'Tugas tidak ditemukan atau kamu tidak memiliki akses untuk menghapus tugas ini.';
+                } elseif (!$taskGroup || !can_manage_group($taskGroup, $user)) {
+                    http_response_code(403);
+                    $error = 'Hanya dosen pengampu atau Project Manager kelompok yang dapat menghapus tugas.';
                 } else {
                     $pdo->beginTransaction();
 
@@ -368,6 +373,10 @@ if ($error) {
 $allUserTasks = $tasks;
 $doneCount = count(array_filter($allUserTasks, fn($t) => ($t['status_db'] ?? '') === 'done'));
 $inProgCount = count(array_filter($allUserTasks, fn($t) => ($t['status_db'] ?? '') === 'in_progress'));
+$canManageGroupMap = [];
+foreach ($groups as $grp) {
+    $canManageGroupMap[strtolower((string) ($grp['id'] ?? ''))] = can_manage_group($grp, $user);
+}
 ?>
 
 <div class="stats-grid three-stats">
@@ -435,6 +444,7 @@ $inProgCount = count(array_filter($allUserTasks, fn($t) => ($t['status_db'] ?? '
                                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
                                     <span>Lihat Detail & Audit</span>
                                 </a>
+                                <?php if (!empty($canManageGroupMap[strtolower((string) ($t['group_id'] ?? ''))])): ?>
                                 <div class="task-dropdown-divider"></div>
                                 <form method="post" onsubmit="return confirm('Apakah kamu yakin ingin menghapus tugas ini? Data telemetry terkait juga akan dibersihkan.');">
                                     <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
@@ -445,6 +455,7 @@ $inProgCount = count(array_filter($allUserTasks, fn($t) => ($t['status_db'] ?? '
                                         <span>Hapus Tugas</span>
                                     </button>
                                 </form>
+                                <?php endif; ?>
                             </div>
                         </div>
                     </div>

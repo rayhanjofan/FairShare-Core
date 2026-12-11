@@ -869,6 +869,20 @@ echo '<section class="welcome-banner">
 </div>
 
 <?php
+$shadowV2Dashboard = fs_get_shadow_v2_dataset(
+    $user,
+    $pdo,
+    (!$teacher && $primaryGroupId !== '') ? $primaryGroupId : null
+);
+$shadowV2DetailLink = $teacher
+    ? 'reports.php'
+    : ($primaryGroupId !== '' ? 'team_detail.php?id=' . urlencode($primaryGroupId) : 'contributions.php');
+echo fs_render_shadow_v2_panel($shadowV2Dashboard, [
+    'show_comparison' => false,
+    'show_detail' => false,
+    'detail_link' => $shadowV2DetailLink,
+]);
+
 if ($teacher && $myClassCount > 1) {
     echo '<div class="modal-overlay" id="selectClassForTeamModal" hidden>
         <div class="modal-box">

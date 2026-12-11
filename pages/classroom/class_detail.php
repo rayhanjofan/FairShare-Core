@@ -794,7 +794,7 @@ layout_start($class['name'] . ' · Kelas', 'classes');
                             <?php if ($teacher && count($tMembers) > 1): ?>
                                 <button class="btn secondary small" type="button" data-change-pm data-team-id="<?= e($t['id']) ?>"
                                     data-team-name="<?= e($t['name']) ?>"
-                                    data-members='<?= json_encode(array_map(fn($m) => ['id' => $m['user_id'], 'name' => $m['name'], 'role' => $m['role_in_group']], $tMembers)) ?>'>
+                                    data-members="<?= e((string) json_encode(array_map(fn($m) => ['id' => $m['user_id'], 'name' => $m['name'], 'role' => $m['role_in_group']], $tMembers), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE)) ?>">
                                     Ganti PM
                                 </button>
                             <?php endif; ?>
@@ -818,7 +818,8 @@ layout_start($class['name'] . ' · Kelas', 'classes');
                                         </span>
                                         <?php if ($teacher && $m['role_in_group'] !== 'ketua'): ?>
                                             <form method="post" style="display:inline;"
-                                                onsubmit="return confirm('Keluarkan <?= e($m['name']) ?> dari kelompok ini?');">
+                                                data-confirm-message="<?= e('Keluarkan ' . (string) ($m['name'] ?? '') . ' dari kelompok ini?') ?>"
+                                                onsubmit="return confirm(this.getAttribute('data-confirm-message'));">
                                                 <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
                                                 <input type="hidden" name="action" value="remove_team_member">
                                                 <input type="hidden" name="team_id" value="<?= e($t['id']) ?>">

@@ -375,6 +375,20 @@ page_heading(
     <?php endif; ?>
 </section>
 
+<?php
+$shadowV2 = fs_get_shadow_v2_dataset(
+    $user,
+    require_db(),
+    $primaryGroup ? (string) $primaryGroup['id'] : null,
+    $userId
+);
+echo fs_render_shadow_v2_panel($shadowV2, [
+    'show_comparison' => true,
+    'show_detail' => true,
+    'max_detail_rows' => 25,
+]);
+?>
+
 <div class="factor-callout wei-disclaimer-callout">
     <span class="wei-disclaimer-icon" aria-hidden="true">⚖</span>
     <p><b>Batasan Penilaian FairShare:</b> Weighted Effort Index (WEI) adalah indikator proporsi kontribusi aktivitas kolaboratif yang berhasil dikumpulkan dan divalidasi FairShare, bukan ukuran mutlak kualitas pekerjaan maupun nilai akademik otomatis mahasiswa.</p>

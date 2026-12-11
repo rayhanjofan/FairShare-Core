@@ -1,81 +1,109 @@
 <?php
+declare(strict_types=1);
 
 if (!defined('FS_ROOT')) {
     define('FS_ROOT', dirname(__DIR__, 2));
 }
 require_once FS_ROOT . '/includes/bootstrap.php';
- 
+
 $user = require_login();
+$userId = (string) ($user['id'] ?? '');
 $notice = '';
- 
+
 /* ============================================================
    PROSES FORM (POST)
    ============================================================ */
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verify_csrf();
-    $action = $_POST['action'] ?? 'profile';
- 
+    $action = (string) ($_POST['action'] ?? 'profile');
+
     // --- Simpan profil (nama & email) ---
     if ($action === 'profile') {
-        $name  = trim($_POST['name'] ?? '');
-        $email = mb_strtolower(trim($_POST['email'] ?? ''));
-        $users = read_data('users.json', []);
- 
-        if ($name === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
-            $notice = 'Nama dan email yang valid wajib diisi.';
+        $name  = trim((string) ($_POST['name'] ?? ''));
+        $email = mb_strtolower(trim((string) ($_POST['email'] ?? '')));
+
+        if (!valid_uuid($userId)) {
+            $notice = 'Sesi pengguna tidak valid. Silakan masuk kembali.';
+        } elseif ($name === '' || mb_strlen($name) > 100 || !filter_var($email, FILTER_VALIDATE_EMAIL) || mb_strlen($email) > 150) {
+            $notice = 'Nama (maks. 100 karakter) dan email yang valid (maks. 150 karakter) wajib diisi.';
         } else {
-            $exists = false;
- 
-            foreach ($users as &$u) {
-                if ((int) $u['id'] === $user['id']) {
-                    $u['name']  = $name;
-                    $u['email'] = $email;
-                } elseif (mb_strtolower($u['email']) === $email) {
-                    $exists = true;
+            try {
+                $pdo = require_db();
+                $dupStmt = $pdo->prepare('SELECT 1 FROM public.users WHERE LOWER(email) = LOWER(:email) AND id <> CAST(:id AS uuid) LIMIT 1');
+                $dupStmt->execute([
+                    'email' => $email,
+                    'id'    => $userId,
+                ]);
+
+                if ($dupStmt->fetch()) {
+                    $notice = 'Email sudah digunakan akun lain.';
+                } else {
+                    $updateStmt = $pdo->prepare('UPDATE public.users SET name = :name, email = :email, updated_at = CURRENT_TIMESTAMP WHERE id = CAST(:id AS uuid)');
+                    $updateStmt->execute([
+                        'name'  => $name,
+                        'email' => $email,
+                        'id'    => $userId,
+                    ]);
+
+                    if ($updateStmt->rowCount() < 1) {
+                        $notice = 'Akun tidak ditemukan pada database.';
+                    } else {
+                        $_SESSION['user']['name']  = $name;
+                        $_SESSION['user']['email'] = $email;
+                        $user = current_user();
+                        log_activity('Profil diperbarui', 'Nama atau email akun diperbarui', 'success');
+                        $notice = 'Profil berhasil disimpan.';
+                    }
                 }
-            }
-            unset($u);
- 
-            if ($exists) {
-                $notice = 'Email sudah digunakan akun lain.';
-            } else {
-                write_data('users.json', $users);
-                $_SESSION['user']['name']  = $name;
-                $_SESSION['user']['email'] = $email;
-                $user = current_user();
-                log_activity('Profil diperbarui', 'Nama atau email akun diperbarui', 'success');
-                $notice = 'Profil berhasil disimpan.';
+            } catch (PDOException $e) {
+                error_log('FairShare settings profile update SQLSTATE ' . $e->getCode() . ': ' . $e->getMessage());
+                $notice = (string) $e->getCode() === '23505'
+                    ? 'Email sudah digunakan akun lain.'
+                    : 'Gagal menyimpan profil ke database.';
+            } catch (Throwable $e) {
+                error_log('FairShare settings profile update: ' . $e->getMessage());
+                $notice = 'Gagal menyimpan profil ke database.';
             }
         }
     }
- 
+
     // --- Ganti kata sandi ---
     if ($action === 'password') {
-        $old   = $_POST['old_password'] ?? '';
-        $new   = $_POST['new_password'] ?? '';
-        $users = read_data('users.json', []);
-        $ok    = false;
- 
-        foreach ($users as &$u) {
-            if (
-                (int) $u['id'] === $user['id']
-                && password_verify($old, $u['password_hash'])
-                && strlen($new) >= 8
-            ) {
-                $u['password_hash'] = password_hash($new, PASSWORD_DEFAULT);
-                $ok = true;
+        $old = (string) ($_POST['old_password'] ?? '');
+        $new = (string) ($_POST['new_password'] ?? '');
+
+        if (!valid_uuid($userId)) {
+            $notice = 'Sesi pengguna tidak valid. Silakan masuk kembali.';
+        } elseif ($old === '' || strlen($new) < 8) {
+            $notice = 'Kata sandi saat ini wajib diisi dan kata sandi baru minimal 8 karakter.';
+        } else {
+            try {
+                $pdo = require_db();
+                $stmt = $pdo->prepare('SELECT password_hash FROM public.users WHERE id = CAST(:id AS uuid) LIMIT 1');
+                $stmt->execute(['id' => $userId]);
+                $row = $stmt->fetch(PDO::FETCH_ASSOC);
+
+                if (!$row || !password_verify($old, (string) ($row['password_hash'] ?? ''))) {
+                    $notice = 'Kata sandi lama tidak cocok.';
+                } else {
+                    $newHash = password_hash($new, PASSWORD_DEFAULT);
+                    $updatePass = $pdo->prepare('UPDATE public.users SET password_hash = :hash, updated_at = CURRENT_TIMESTAMP WHERE id = CAST(:id AS uuid)');
+                    $updatePass->execute([
+                        'hash' => $newHash,
+                        'id'   => $userId,
+                    ]);
+
+                    session_regenerate_id(true);
+                    log_activity('Kata sandi diperbarui', 'Kata sandi akun diperbarui melalui pengaturan', 'info');
+                    $notice = 'Kata sandi berhasil diperbarui.';
+                }
+            } catch (Throwable $e) {
+                error_log('FairShare settings password update: ' . $e->getMessage());
+                $notice = 'Gagal memperbarui kata sandi. Periksa koneksi database.';
             }
         }
-        unset($u);
- 
-        if ($ok) {
-            write_data('users.json', $users);
-            $notice = 'Kata sandi berhasil diperbarui.';
-        } else {
-            $notice = 'Kata sandi lama tidak cocok atau kata sandi baru kurang dari 8 karakter.';
-        }
     }
- 
+
     // --- Preferensi notifikasi ---
     if ($action === 'preferences') {
         $_SESSION['preferences'] = [

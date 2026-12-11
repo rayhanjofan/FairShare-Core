@@ -311,4 +311,12 @@ page_heading(
     <?php endif; ?>
 </section>
 
-<?php layout_end(); ?>
+<?php
+$shadowV2 = fs_get_shadow_v2_dataset($user, require_db(), $teamId);
+echo fs_render_shadow_v2_panel($shadowV2, [
+    'show_comparison' => true,
+    'show_detail' => true,
+    'max_detail_rows' => 25,
+]);
+layout_end();
+?>
