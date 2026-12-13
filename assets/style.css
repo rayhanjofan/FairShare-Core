@@ -5975,3 +5975,232 @@ textarea,
   color: var(--factor-label-text);
   margin: 6px 0 0;
 }
+
+
+/* ==========================================================================
+   DASHBOARD UI/UX FINALIZATION (PRE-PRESENTATION)
+   ========================================================================== */
+html,
+body {
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+.stats-grid .stat-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 18px 18px 16px;
+}
+
+.stats-grid .stat-top {
+  gap: 10px;
+  min-width: 0;
+}
+
+.stats-grid .stat-label {
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  line-height: 1.3;
+  min-width: 0;
+}
+
+.stats-grid .stat-icon {
+  flex-shrink: 0;
+}
+
+.stats-grid .stat-number {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+  font-size: clamp(23px, 2.2vw, 29px);
+  line-height: 1.15;
+  margin: 10px 0 10px;
+  white-space: normal;
+  font-variant-numeric: tabular-nums;
+}
+
+.stats-grid .stat-number small {
+  font-size: 12px;
+  font-weight: 600;
+  margin-left: 0;
+  line-height: 1.3;
+}
+
+.stats-grid .stat-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 8px;
+  font-size: 11px;
+  line-height: 1.4;
+  min-width: 0;
+  margin-top: auto;
+}
+
+.stats-grid .pill {
+  font-size: 10.5px;
+  padding: 4px 8px;
+  line-height: 1.3;
+  white-space: normal;
+  max-width: 100%;
+}
+
+.stats-grid .mini-progress {
+  margin-top: 10px;
+}
+
+/* Aktivitas Keseluruhan card layout (P0 fix) */
+.stat-foot--activity {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 8px;
+}
+
+.activity-indicators {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.orange-pill-soft {
+  background: rgba(245, 158, 11, 0.12);
+  color: #b45309;
+  border: 1px solid rgba(245, 158, 11, 0.28);
+}
+
+:root[data-theme="dark"] .orange-pill-soft {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+  border-color: rgba(245, 158, 11, 0.35);
+}
+
+.activity-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 11px;
+  line-height: 1.4;
+  min-width: 0;
+}
+
+/* Contribution Trend & Faktor WEI refinements */
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+.factor-panel .help-dot {
+  background: transparent;
+  cursor: pointer;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.factor-panel .factor-head {
+  align-items: baseline;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+
+.factor-panel .factor-head b {
+  font-size: 12px;
+}
+
+/* Tugas & Aktivitas Terbaru refinements */
+.task-list .task-line {
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  gap: 10px 12px;
+  padding: 13px 0;
+}
+
+.task-list .task-info b {
+  font-size: 13px;
+  line-height: 1.35;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: unset;
+}
+
+.task-list .task-info small {
+  font-size: 11.5px;
+  line-height: 1.4;
+  margin-top: 3px;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: unset;
+}
+
+.task-meta-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.timeline-row b {
+  display: block;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.timeline-row p {
+  font-size: 11.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.timeline-row small {
+  font-size: 11px;
+}
+
+/* Keyboard focus accessibility */
+.btn:focus-visible,
+.text-link:focus-visible,
+.help-dot:focus-visible,
+.quick-action-trigger:focus-visible,
+.dashboard-group-form select:focus-visible,
+.fs-bar-col:focus-visible {
+  outline: 2px solid #8b7cff;
+  outline-offset: 2px;
+}
+
+/* Responsive adjustments */
+@media (max-width: 650px) {
+  .task-list .task-line {
+    grid-template-columns: 28px minmax(0, 1fr);
+    align-items: start;
+  }
+
+  .task-meta-right {
+    grid-column: 2;
+    justify-content: flex-start;
+    margin-top: 2px;
+  }
+
+  .task-list .task-percent {
+    display: inline-block;
+  }
+
+  .fs-bar-chart {
+    height: 168px;
+  }
+
+  .fs-bar-cols,
+  .fs-bar-x {
+    gap: 6px;
+  }
+}
+
+@media (max-width: 520px) {
+  .stats-grid {
+    grid-template-columns: 1fr;
+  }
+}

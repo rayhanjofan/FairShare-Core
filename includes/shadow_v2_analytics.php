@@ -309,7 +309,7 @@ function fs_render_shadow_v2_panel(array $dataset, array $options = []): string
         <div class="panel-heading" style="flex-wrap:wrap; gap:10px;">
             <div>
                 <div class="panel-title">Shadow Validation V2 Overview</div>
-                <div class="panel-sub">Ringkasan evaluasi paralel terhadap aktivitas Google Docs &amp; GitHub yang memiliki metadata <code>_fairshare_validation_v2</code>.</div>
+                <div class="panel-sub">Ringkasan evaluasi eksperimental terhadap aktivitas Google Docs dan GitHub.</div>
             </div>
             <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
                 <span class="status-pill success">WEI V1 — Perhitungan Aktif</span>
@@ -328,7 +328,7 @@ function fs_render_shadow_v2_panel(array $dataset, array $options = []): string
             <div class="empty-state">
                 <b>Belum ada event yang dievaluasi oleh Shadow V2</b>
                 <p>
-                    Total event telemetri teramati: <b><?= (int) ($dataset['total_events'] ?? 0) ?></b> (belum memiliki metadata <code>_fairshare_validation_v2</code>).
+                    Total event telemetri teramati: <b><?= (int) ($dataset['total_events'] ?? 0) ?></b> (belum dievaluasi oleh Shadow V2).
                     Metadata Shadow V2 otomatis tercatat saat sinkronisasi Google Docs atau webhook/sync GitHub berjalan.
                 </p>
             </div>

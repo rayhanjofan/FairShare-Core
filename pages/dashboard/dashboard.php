@@ -571,29 +571,37 @@ echo '<section class="welcome-banner">
         <article class="stat-card">
             <div class="stat-top">
                 <span class="stat-label">PROGRES TUGAS TIM</span>
-                <span class="stat-icon green">📝</span>
+                <span class="stat-icon green" aria-hidden="true">📝</span>
             </div>
-            <div class="stat-number"><?= $teamCompletedTasks ?><small> / <?= $teamTotalTasks ?></small></div>
+            <div class="stat-number"><?= $teamCompletedTasks ?><small>/ <?= $teamTotalTasks ?> tugas</small></div>
             <div class="stat-foot">
                 <span class="pill green-pill"><?= number_format($teamProgressPct, 1) ?>% selesai</span>
-                <span class="muted">fn_task_progress</span>
+                <span class="muted"><?= $teamCompletedTasks ?> dari <?= $teamTotalTasks ?> tugas selesai</span>
             </div>
             <div class="mini-progress green-progress">
                 <span style="width:<?= min(100, $teamProgressPct) ?>%"></span>
             </div>
         </article>
 
-        <article class="stat-card">
+        <article class="stat-card stat-card--activity">
             <div class="stat-top">
                 <span class="stat-label">AKTIVITAS KESELURUHAN</span>
-                <span class="stat-icon orange">⚖️</span>
+                <span class="stat-icon orange" aria-hidden="true">⚖️</span>
             </div>
-            <div class="stat-number"><?= number_format($myFilteredDelta, 2) ?> <small>filtered delta</small></div>
-            <div class="stat-foot">
-                <span class="pill orange-pill"><?= $myTotalEvents ?> event keseluruhan · <?= $myWeiEligibleEvents ?> memenuhi syarat WEI</span>
-                <span class="muted"><?= $myValidEvents ?> event valid</span>
-                <span class="muted">WEI: <?= number_format($myWeiFilteredDelta, 2) ?> filtered delta</span>
-                <span class="muted">Raw: <?= number_format($myRawDelta, 2) ?></span>
+            <div class="stat-number stat-number--metric">
+                <span class="stat-value"><?= number_format($myFilteredDelta, 2) ?></span>
+                <small class="stat-unit">filtered delta</small>
+            </div>
+            <div class="stat-foot stat-foot--activity">
+                <div class="activity-indicators">
+                    <span class="pill orange-pill"><?= $myTotalEvents ?> event keseluruhan</span>
+                    <span class="pill orange-pill-soft"><?= $myWeiEligibleEvents ?> memenuhi syarat WEI</span>
+                </div>
+                <div class="activity-meta">
+                    <span class="muted"><?= $myValidEvents ?> event valid</span>
+                    <span class="muted">WEI: <?= number_format($myWeiFilteredDelta, 2) ?> filtered delta</span>
+                    <span class="muted">Raw: <?= number_format($myRawDelta, 2) ?></span>
+                </div>
             </div>
         </article>
     </div>
@@ -675,7 +683,7 @@ echo '<section class="welcome-banner">
                 <div class="panel-title">Faktor WEI</div>
                 <div class="panel-sub">Indikator pendukung · telemetri tervalidasi 7 hari terakhir</div>
             </div>
-            <span class="help-dot" title="Indikator pendukung dashboard, bukan komponen rumus WEI dan bukan nilai akhir mata kuliah. Rumus WEI dihitung oleh fn_group_wei_summary.">?</span>
+            <button type="button" class="help-dot" aria-label="Penjelasan Faktor WEI" title="Indikator pendukung dashboard, bukan komponen rumus WEI dan bukan nilai akhir mata kuliah. Rumus WEI dihitung oleh sistem evaluasi tim FairShare.">?</button>
         </div>
         <div class="factor-item">
             <div class="factor-head">
@@ -822,8 +830,10 @@ echo '<section class="welcome-banner">
                                 <b><?= e($t['title']) ?></b>
                                 <small><?= e($t['group_name'] ?? 'Kelompok') ?> · Tenggat <?= e($t['due_date'] ?? 'Belum ditentukan') ?></small>
                             </div>
-                            <span class="task-state task-state--<?= e($statusKey) ?>"><?= e($t['status']) ?></span>
-                            <div class="task-percent"><?= $pct ?>%</div>
+                            <div class="task-meta-right">
+                                <span class="task-state task-state--<?= e($statusKey) ?>"><?= e($t['status']) ?></span>
+                                <span class="task-percent"><?= $pct ?>%</span>
+                            </div>
                         </div>
                     <?php endforeach; ?>
                 </div>
