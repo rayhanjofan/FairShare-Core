@@ -252,11 +252,11 @@ if ($error !== '') {
                 ● <?= e(ui_task_status($taskStatus)) ?>
             </span>
 
-            <span class="pill" style="background:#f1f5f9; color:#475569; font-size:11px; padding:5px 10px;">
+            <span class="pill task-meta-pill">
                 Target Minggu Ke-<?= (int) ($task['target_week'] ?? 1) ?>
             </span>
 
-            <span class="pill" style="background:#f1f5f9; color:#475569; font-size:11px; padding:5px 10px;">
+            <span class="pill task-meta-pill">
                 Bobot <?= (int) ($task['weight'] ?? 1) ?>×
             </span>
         </div>
@@ -328,7 +328,7 @@ if ($error !== '') {
                     <?php if (!empty($task['resource_url'])): ?>
                         <span class="pill green-pill" style="font-size:10px; padding:5px 10px;">● Terhubung</span>
                     <?php else: ?>
-                        <span class="pill" style="background:#fff3e0; color:#c2410c; font-size:10px; padding:5px 10px;">○ Belum Terhubung</span>
+                        <span class="pill task-unconnected-pill">○ Belum Terhubung</span>
                     <?php endif; ?>
                 </div>
             </div>
@@ -394,8 +394,8 @@ if ($error !== '') {
                 <?php endif; ?>
 
                 <?php if ($canManageResource): ?>
-                    <details style="margin-top:12px; background:#fafafc; border:1px solid #ededf6; border-radius:10px; padding:12px 16px;">
-                        <summary style="font-size:11px; font-weight:700; color:#475569; cursor:pointer;">
+                    <details class="task-resource-details">
+                        <summary class="task-resource-summary">
                             <?= empty($task['resource_url']) ? '＋ Hubungkan Dokumen Google Docs' : '✎ Ganti URL Dokumen Google Docs' ?>
                         </summary>
                         <form method="post" class="form-grid" style="margin-top:12px;">
@@ -513,11 +513,11 @@ if ($error !== '') {
                             ? substr((string) $backfillPreview['until_iso'], 0, 10)
                             : (!empty($backfillState['until_iso']) ? substr((string) $backfillState['until_iso'], 0, 10) : '');
                         ?>
-                        <div style="margin-top:16px; padding:16px; border:1px solid #e2e8f0; border-radius:10px; background:#f8fafc;">
-                            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+                        <div class="task-backfill-box">
+                            <div class="task-backfill-head">
                                 <div>
-                                    <b style="font-size:13px;">Historical Repository Backfill</b>
-                                    <div class="muted" style="font-size:11px;">Impor histori commit lama (per batch 25 commit, aman terhadap duplikat webhook, WEI V1, &amp; Shadow V2).</div>
+                                    <b>Historical Repository Backfill</b>
+                                    <div class="muted" style="font-size:11.5px; margin-top:2px;">Impor histori commit lama (per batch 25 commit, aman terhadap duplikat webhook, WEI V1, &amp; Shadow V2).</div>
                                 </div>
                                 <?php if ($bsStatus !== ''): ?>
                                     <span class="status-pill <?= $bsStatus === 'completed' ? 'success' : ($bsStatus === 'rate_limited' || $bsStatus === 'error' ? 'danger' : 'warning') ?>">
@@ -537,14 +537,14 @@ if ($error !== '') {
                                     <label>Tanggal Akhir (Opsional, UTC)</label>
                                     <input type="date" name="until_date" value="<?= e($defaultUntil) ?>">
                                 </div>
-                                <div class="field-actions" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                                <div class="task-backfill-actions">
                                     <button class="btn secondary" type="submit" name="backfill_action" value="preview">Preview</button>
                                     <button class="btn primary" type="submit" name="backfill_action" value="start">Mulai Import</button>
                                 </div>
                             </form>
 
                             <?php if ($canResumeBackfill || $canCancelBackfill): ?>
-                                <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
+                                <div class="task-backfill-actions" style="margin-bottom:12px;">
                                     <?php if ($canResumeBackfill): ?>
                                         <form method="post" action="integrations/github/backfill.php">
                                             <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
@@ -565,7 +565,7 @@ if ($error !== '') {
                             <?php endif; ?>
 
                             <?php if ($backfillState): ?>
-                                <div style="font-size:12px; padding:10px 12px; background:#ffffff; border:1px solid #e2e8f0; border-radius:8px; margin-bottom:10px;">
+                                <div class="task-backfill-status">
                                     <b>Ringkasan Status Proses:</b>
                                     Rentang <code><?= e((string) ($backfillState['since_iso'] ?? '')) ?></code> s/d <code><?= e((string) ($backfillState['until_iso'] ?? '')) ?></code> ·
                                     Halaman selesai: <b><?= (int) ($backfillState['pages_completed'] ?? 0) ?></b> ·
@@ -583,7 +583,7 @@ if ($error !== '') {
                             <?php endif; ?>
 
                             <?php if ($backfillPreview): ?>
-                                <div style="font-size:12px; padding:12px; background:#ffffff; border:1px solid #cbd5e1; border-radius:8px;">
+                                <div class="task-backfill-preview">
                                     <b>Preview Kontributor (Read-Only · Halaman <?= (int) $backfillPreview['page'] ?>):</b>
                                     <?php if (!empty($backfillPreview['has_more'])): ?>
                                         <span class="status-pill warning">Partial</span>
@@ -611,8 +611,8 @@ if ($error !== '') {
                 <?php endif; ?>
 
                 <?php if ($canManageResource): ?>
-                    <details style="margin-top:12px; background:#fafafc; border:1px solid #ededf6; border-radius:10px; padding:12px 16px;">
-                        <summary style="font-size:11px; font-weight:700; color:#475569; cursor:pointer;">
+                    <details class="task-resource-details">
+                        <summary class="task-resource-summary">
                             <?= empty($task['resource_url']) ? '＋ Hubungkan Repository GitHub' : '✎ Ganti Repository GitHub' ?>
                         </summary>
                         <form method="post" class="form-grid" style="margin-top:12px;">
@@ -877,8 +877,8 @@ if ($error !== '') {
     <section class="danger-zone-panel">
         <div class="danger-zone-content">
             <div>
-                <b style="color:#b91c1c; font-size:13px; display:block;">Hapus Tugas Ini</b>
-                <span style="font-size:11px; color:#7f1d1d; display:block; margin-top:2px;">
+                <b class="danger-zone-title">Hapus Tugas Ini</b>
+                <span class="danger-zone-desc">
                     Tindakan ini akan menghapus tugas ini secara permanen dari WBS kelompok. Data telemetry terkait juga akan dibersihkan.
                 </span>
             </div>
