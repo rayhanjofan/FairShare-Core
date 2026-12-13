@@ -812,3 +812,104 @@ function toast(message) {
     }
   });
 })();
+
+
+// ==========================================
+// CLASS ELLIPSIS ACTION MENU & CONFIRM MODALS
+// ==========================================
+(() => {
+  const roots = Array.from(document.querySelectorAll("[data-class-action-root]"));
+  const closeAllMenus = () => {
+    roots.forEach((root) => {
+      const btn = root.querySelector("[data-class-action-toggle]");
+      const menu = root.querySelector("[data-class-action-menu]");
+      if (menu) menu.hidden = true;
+      if (btn) btn.setAttribute("aria-expanded", "false");
+    });
+  };
+
+  roots.forEach((root) => {
+    const btn = root.querySelector("[data-class-action-toggle]");
+    const menu = root.querySelector("[data-class-action-menu]");
+    if (!btn || !menu) return;
+
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const willOpen = menu.hidden;
+      closeAllMenus();
+      if (willOpen) {
+        menu.hidden = false;
+        btn.setAttribute("aria-expanded", "true");
+      }
+    });
+  });
+
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest("[data-class-action-root]")) {
+      closeAllMenus();
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      closeAllMenus();
+    }
+  });
+
+  // Leave Class Modal trigger
+  document.querySelectorAll("[data-leave-class-btn]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      closeAllMenus();
+      const modal = document.getElementById("leaveClassModal");
+      if (!modal) return;
+      const idEl = document.getElementById("leaveClassId");
+      const nameEl = document.getElementById("leaveClassName");
+      const codeEl = document.getElementById("leaveClassCode");
+      if (idEl) idEl.value = btn.getAttribute("data-class-id") || "";
+      if (nameEl) nameEl.textContent = btn.getAttribute("data-class-name") || "—";
+      if (codeEl) codeEl.textContent = btn.getAttribute("data-class-code") || "—";
+      modal.hidden = false;
+    });
+  });
+
+  // Delete Class Modal trigger + 2nd confirmation name match
+  const deleteInput = document.getElementById("deleteClassConfirmInput");
+  const deleteSubmit = document.getElementById("deleteClassSubmitBtn");
+  let expectedClassName = "";
+
+  const syncDeleteConfirmState = () => {
+    if (!deleteInput || !deleteSubmit) return;
+    deleteSubmit.disabled = deleteInput.value.trim() !== expectedClassName.trim() || expectedClassName.trim() === "";
+  };
+
+  if (deleteInput) {
+    deleteInput.addEventListener("input", syncDeleteConfirmState);
+  }
+
+  document.querySelectorAll("[data-delete-class-btn]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      closeAllMenus();
+      const modal = document.getElementById("deleteClassModal");
+      if (!modal) return;
+      expectedClassName = btn.getAttribute("data-class-name") || "";
+      const setText = (id, val) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = val;
+      };
+      const idEl = document.getElementById("deleteClassId");
+      if (idEl) idEl.value = btn.getAttribute("data-class-id") || "";
+      setText("deleteClassName", expectedClassName || "—");
+      setText("deleteClassExpected", expectedClassName || "—");
+      setText("deleteClassCode", btn.getAttribute("data-class-code") || "—");
+      setText("deleteClassStudents", btn.getAttribute("data-student-count") || "0");
+      setText("deleteClassTeams", btn.getAttribute("data-team-count") || "0");
+      setText("deleteClassTasks", btn.getAttribute("data-task-count") || "0");
+      if (deleteInput) {
+        deleteInput.value = "";
+      }
+      syncDeleteConfirmState();
+      modal.hidden = false;
+      deleteInput?.focus();
+    });
+  });
+})();

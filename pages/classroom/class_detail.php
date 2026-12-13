@@ -672,6 +672,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             log_activity('Status tugas diubah', "Status tugas diubah menjadi " . ui_task_status($newStatus), 'success');
             flash('Status tugas berhasil diperbarui.');
             redirect("class_detail.php?id=" . urlencode($classId) . "#tasks");
+        } elseif ($action === 'leave_class') {
+            $res = fs_leave_class($pdo, $user, $classId);
+            if ($res['ok']) {
+                flash(e($res['message']));
+                redirect('classes.php');
+            }
+            http_response_code($res['status']);
+            $error = $res['message'];
+        } elseif ($action === 'delete_class') {
+            $confirmName = trim((string) ($_POST['confirm_name'] ?? ''));
+            $res = fs_delete_empty_class($pdo, $user, $classId, $confirmName);
+            if ($res['ok']) {
+                flash(e($res['message']));
+                redirect('classes.php');
+            }
+            http_response_code($res['status']);
+            $error = $res['message'];
         }
     } catch (PDOException $e) {
         error_log('FairShare class_detail SQLSTATE ' . $e->getCode() . ': ' . $e->getMessage());
@@ -727,6 +744,53 @@ layout_start($class['name'] . ' · Kelas', 'classes');
 
 <div class="class-back-bar">
     <a class="btn secondary small class-back-btn" href="classes.php">← Kembali ke Kelas Saya</a>
+    <?php
+    $canDeleteDetailClass = $teacher && strtolower((string) ($class['created_by'] ?? '')) === strtolower((string) $user['id']);
+    $canLeaveDetailClass = !$teacher;
+    ?>
+    <?php if ($canDeleteDetailClass || $canLeaveDetailClass): ?>
+        <div class="class-action-wrap" data-class-action-root>
+            <button
+                class="icon-btn small class-action-trigger"
+                type="button"
+                data-class-action-toggle
+                aria-haspopup="menu"
+                aria-expanded="false"
+                aria-controls="classDetailActionMenu"
+                aria-label="Menu aksi kelas <?= e($class['name']) ?>">
+                ⋮
+            </button>
+            <div class="class-action-menu" id="classDetailActionMenu" data-class-action-menu role="menu" hidden>
+                <?php if ($canLeaveDetailClass): ?>
+                    <button
+                        type="button"
+                        class="class-action-item danger"
+                        role="menuitem"
+                        data-leave-class-btn
+                        data-class-id="<?= e($class['id']) ?>"
+                        data-class-name="<?= e($class['name']) ?>"
+                        data-class-code="<?= e($class['invite_code']) ?>">
+                        Keluar dari Kelas
+                    </button>
+                <?php endif; ?>
+                <?php if ($canDeleteDetailClass): ?>
+                    <button
+                        type="button"
+                        class="class-action-item danger"
+                        role="menuitem"
+                        data-delete-class-btn
+                        data-class-id="<?= e($class['id']) ?>"
+                        data-class-name="<?= e($class['name']) ?>"
+                        data-class-code="<?= e($class['invite_code']) ?>"
+                        data-student-count="<?= (int) $totalStudents ?>"
+                        data-team-count="<?= (int) $totalTeams ?>"
+                        data-task-count="<?= (int) $totalTasks ?>">
+                        Hapus Kelas
+                    </button>
+                <?php endif; ?>
+            </div>
+        </div>
+    <?php endif; ?>
 </div>
 
 <div class="class-hero-banner">
@@ -1211,6 +1275,79 @@ layout_start($class['name'] . ' · Kelas', 'classes');
             <?php endif; ?>
         </div>
     </section>
+<?php endif; ?>
+
+<!-- MODAL KELUAR / HAPUS KELAS -->
+<?php if (!$teacher): ?>
+<div class="modal-overlay" id="leaveClassModal" hidden>
+    <div class="modal-box">
+        <div class="modal-head">
+            <div>
+                <h3>Keluar dari Kelas</h3>
+                <small id="leaveClassSub">Konfirmasi keluar dari keanggotaan kelas.</small>
+            </div>
+            <button class="modal-close" type="button" data-modal-close="leaveClassModal">✕</button>
+        </div>
+        <form method="post">
+            <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+            <input type="hidden" name="action" value="leave_class">
+            <input type="hidden" name="class_id" id="leaveClassId" value="<?= e($class['id']) ?>">
+            <div class="modal-body">
+                <div class="class-confirm-summary">
+                    <div><span>Kelas</span><strong id="leaveClassName"><?= e($class['name']) ?></strong></div>
+                    <div><span>Kode Kelas</span><code id="leaveClassCode"><?= e($class['invite_code']) ?></code></div>
+                </div>
+                <p class="class-confirm-note">
+                    Keanggotaan kamu di kelas ini akan dihentikan. Data kontribusi dan telemetri historis tetap tersimpan untuk kebutuhan audit akademik.
+                </p>
+                <p class="class-confirm-note muted">
+                    Catatan: Jika kamu masih tergabung dalam kelompok di kelas ini, kamu harus menyelesaikan/keluar dari keanggotaan kelompok terlebih dahulu.
+                </p>
+            </div>
+            <div class="modal-foot">
+                <button class="btn secondary" type="button" data-modal-close="leaveClassModal">Batal</button>
+                <button class="btn danger" type="submit">Keluar dari Kelas</button>
+            </div>
+        </form>
+    </div>
+</div>
+<?php elseif ($canDeleteDetailClass): ?>
+<div class="modal-overlay" id="deleteClassModal" hidden>
+    <div class="modal-box">
+        <div class="modal-head">
+            <div>
+                <h3>Hapus Kelas</h3>
+                <small>Tindakan ini permanen dan hanya diizinkan untuk kelas kosong.</small>
+            </div>
+            <button class="modal-close" type="button" data-modal-close="deleteClassModal">✕</button>
+        </div>
+        <form method="post" id="deleteClassForm">
+            <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+            <input type="hidden" name="action" value="delete_class">
+            <input type="hidden" name="class_id" id="deleteClassId" value="<?= e($class['id']) ?>">
+            <div class="modal-body">
+                <div class="class-confirm-summary">
+                    <div><span>Nama Kelas</span><strong id="deleteClassName"><?= e($class['name']) ?></strong></div>
+                    <div><span>Kode Kelas</span><code id="deleteClassCode"><?= e($class['invite_code']) ?></code></div>
+                    <div><span>Mahasiswa</span><strong id="deleteClassStudents"><?= (int) $totalStudents ?></strong></div>
+                    <div><span>Kelompok</span><strong id="deleteClassTeams"><?= (int) $totalTeams ?></strong></div>
+                    <div><span>Tugas WBS</span><strong id="deleteClassTasks"><?= (int) $totalTasks ?></strong></div>
+                </div>
+                <div class="class-confirm-warning">
+                    <strong>Peringatan Dampak Penghapusan:</strong> Kelas yang masih memiliki mahasiswa, kelompok, tugas WBS, log telemetri, atau integrasi akan ditolak untuk menjaga integritas bukti kontribusi.
+                </div>
+                <div class="form-group" style="margin-top:14px; margin-bottom:0;">
+                    <label for="deleteClassConfirmInput">Ketik ulang nama kelas (<strong id="deleteClassExpected"><?= e($class['name']) ?></strong>) untuk konfirmasi <span class="text-danger">*</span></label>
+                    <input type="text" name="confirm_name" id="deleteClassConfirmInput" required autocomplete="off" placeholder="Ketik nama kelas persis seperti di atas">
+                </div>
+            </div>
+            <div class="modal-foot">
+                <button class="btn secondary" type="button" data-modal-close="deleteClassModal">Batal</button>
+                <button class="btn danger" type="submit" id="deleteClassSubmitBtn" disabled>Hapus Kelas Permanen</button>
+            </div>
+        </form>
+    </div>
+</div>
 <?php endif; ?>
 
 <!-- MODAL GABUNG KELOMPOK (MAHASISWA) -->

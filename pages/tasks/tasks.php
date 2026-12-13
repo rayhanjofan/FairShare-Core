@@ -345,17 +345,75 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 $allTasks = all_tasks();
 $groupIds = array_map('strtolower', array_column($groups, 'id'));
-$tasks = array_values(array_filter($allTasks, fn($t) => in_array(strtolower((string) ($t['group_id'] ?? '')), $groupIds, true)));
+$groupMetaMap = [];
+foreach ($groups as $grp) {
+    $gidKey = strtolower((string) ($grp['id'] ?? ''));
+    if ($gidKey !== '') {
+        $groupMetaMap[$gidKey] = [
+            'class_id'       => (string) ($grp['parent_group_id'] ?? ''),
+            'class_name'     => trim((string) ($grp['parent_class_name'] ?? ($grp['course'] ?? 'Kelas'))),
+            'semester_label' => fs_format_semester_label($grp['semester'] ?? null),
+            'academic_year'  => trim((string) ($grp['academic_year'] ?? '')),
+        ];
+    }
+}
+
+$allUserScopedTasks = array_values(array_filter($allTasks, fn($t) => in_array(strtolower((string) ($t['group_id'] ?? '')), $groupIds, true)));
+foreach ($allUserScopedTasks as &$ut) {
+    $gMeta = $groupMetaMap[strtolower((string) ($ut['group_id'] ?? ''))] ?? null;
+    $ut['class_id'] = $gMeta['class_id'] ?? (string) ($ut['parent_group_id'] ?? '');
+    $ut['class_name'] = $gMeta['class_name'] ?? 'Kelas';
+    $ut['semester_label'] = $gMeta['semester_label'] ?? 'Semester';
+    $ut['academic_year'] = $gMeta['academic_year'] ?? '';
+}
+unset($ut);
 
 $requestedGroup = trim((string) ($_GET['group'] ?? ''));
-if ($requestedGroup !== '' && valid_uuid($requestedGroup)) {
-    $tasks = array_values(array_filter($tasks, fn($t) => strtolower((string) $t['group_id']) === strtolower($requestedGroup)));
+if ($requestedGroup !== '' && !valid_uuid($requestedGroup)) {
+    $requestedGroup = '';
 }
-
+$requestedClass = trim((string) ($_GET['class_id'] ?? ''));
+if ($requestedClass !== '' && !valid_uuid($requestedClass)) {
+    $requestedClass = '';
+}
 $filterStatus = trim((string) ($_GET['status'] ?? ''));
-if ($filterStatus !== '') {
-    $tasks = array_values(array_filter($tasks, fn($t) => ($t['status'] ?? '') === $filterStatus));
+$validStatuses = ['Belum dikerjakan', 'Dikerjakan', 'Review', 'Selesai'];
+if ($filterStatus !== '' && !in_array($filterStatus, $validStatuses, true)) {
+    $filterStatus = '';
 }
+$filterQuery = trim((string) ($_GET['q'] ?? ''));
+$filterType = strtolower(trim((string) ($_GET['task_type'] ?? '')));
+if (!in_array($filterType, ['github', 'gdocs', 'manual'], true)) {
+    $filterType = '';
+}
+$filterWeek = isset($_GET['week']) && ctype_digit(trim((string) $_GET['week'])) ? (int) $_GET['week'] : 0;
+
+$tasks = fs_filter_wbs_tasks($allUserScopedTasks, [
+    'status'    => $filterStatus,
+    'q'         => $filterQuery,
+    'class_id'  => $requestedClass,
+    'group'     => $requestedGroup,
+    'task_type' => $filterType,
+    'week'      => $filterWeek > 0 ? $filterWeek : '',
+]);
+
+$statusDescriptions = fs_wbs_status_descriptions($filterStatus);
+
+$buildTaskUrl = static function (array $overrides = []) use ($filterStatus, $requestedGroup, $requestedClass, $filterQuery, $filterType, $filterWeek): string {
+    $params = array_merge([
+        'status'    => $filterStatus,
+        'group'     => $requestedGroup,
+        'class_id'  => $requestedClass,
+        'q'         => $filterQuery,
+        'task_type' => $filterType,
+        'week'      => $filterWeek > 0 ? (string) $filterWeek : '',
+    ], $overrides);
+    $params = array_filter($params, static fn($v): bool => $v !== '' && $v !== null);
+    return 'tasks.php' . ($params !== [] ? '?' . http_build_query($params) : '');
+};
+
+$availableWeeks = array_values(array_unique(array_filter(array_map(static fn($t) => (int) ($t['target_week'] ?? 0), $allUserScopedTasks))));
+sort($availableWeeks);
 
 layout_start($teacher ? 'Pemantauan Tugas' : 'Tugas', 'tasks');
 
@@ -383,7 +441,7 @@ foreach ($groups as $grp) {
     <article class="stat-card">
         <div class="stat-label">TOTAL TUGAS TERPANTAU</div>
         <div class="stat-number"><?= count($allUserTasks) ?></div>
-        <div class="stat-foot"><?= $teacher ? 'Tugas dalam kelasmu' : 'Tugas dalam kelompokmu' ?></div>
+        <div class="stat-foot"><?= count($allUserTasks) === count($allUserScopedTasks) ? ($teacher ? 'Tugas dalam kelasmu' : 'Tugas dalam kelompokmu') : ('Dari total ' . count($allUserScopedTasks) . ' tugas') ?></div>
     </article>
     <article class="stat-card">
         <div class="stat-label">SEDANG DIKERJAKAN</div>
@@ -399,12 +457,76 @@ foreach ($groups as $grp) {
 
 <nav class="kanban-filter" aria-label="Filter status tugas">
     <span class="filter-caption">FILTER STATUS</span>
-    <a class="<?= $filterStatus === '' ? 'active' : '' ?>" <?= $filterStatus === '' ? 'aria-current="page"' : '' ?> href="tasks.php<?= $requestedGroup ? '?group=' . urlencode($requestedGroup) : '' ?>">Semua</a>
-    <a class="<?= $filterStatus === 'Belum dikerjakan' ? 'active' : '' ?>" <?= $filterStatus === 'Belum dikerjakan' ? 'aria-current="page"' : '' ?> href="tasks.php?status=Belum%20dikerjakan<?= $requestedGroup ? '&group=' . urlencode($requestedGroup) : '' ?>">Belum dikerjakan</a>
-    <a class="<?= $filterStatus === 'Dikerjakan' ? 'active' : '' ?>" <?= $filterStatus === 'Dikerjakan' ? 'aria-current="page"' : '' ?> href="tasks.php?status=Dikerjakan<?= $requestedGroup ? '&group=' . urlencode($requestedGroup) : '' ?>">Dikerjakan</a>
-    <a class="<?= $filterStatus === 'Review' ? 'active' : '' ?>" <?= $filterStatus === 'Review' ? 'aria-current="page"' : '' ?> href="tasks.php?status=Review<?= $requestedGroup ? '&group=' . urlencode($requestedGroup) : '' ?>">Review</a>
-    <a class="<?= $filterStatus === 'Selesai' ? 'active' : '' ?>" <?= $filterStatus === 'Selesai' ? 'aria-current="page"' : '' ?> href="tasks.php?status=Selesai<?= $requestedGroup ? '&group=' . urlencode($requestedGroup) : '' ?>">Selesai</a>
+    <a class="<?= $filterStatus === '' ? 'active' : '' ?>" <?= $filterStatus === '' ? 'aria-current="page"' : '' ?> href="<?= e($buildTaskUrl(['status' => ''])) ?>">Semua</a>
+    <a class="<?= $filterStatus === 'Belum dikerjakan' ? 'active' : '' ?>" <?= $filterStatus === 'Belum dikerjakan' ? 'aria-current="page"' : '' ?> href="<?= e($buildTaskUrl(['status' => 'Belum dikerjakan'])) ?>">Belum dikerjakan</a>
+    <a class="<?= $filterStatus === 'Dikerjakan' ? 'active' : '' ?>" <?= $filterStatus === 'Dikerjakan' ? 'aria-current="page"' : '' ?> href="<?= e($buildTaskUrl(['status' => 'Dikerjakan'])) ?>">Dikerjakan</a>
+    <a class="<?= $filterStatus === 'Review' ? 'active' : '' ?>" <?= $filterStatus === 'Review' ? 'aria-current="page"' : '' ?> href="<?= e($buildTaskUrl(['status' => 'Review'])) ?>">Review</a>
+    <a class="<?= $filterStatus === 'Selesai' ? 'active' : '' ?>" <?= $filterStatus === 'Selesai' ? 'aria-current="page"' : '' ?> href="<?= e($buildTaskUrl(['status' => 'Selesai'])) ?>">Selesai</a>
 </nav>
+
+<div class="wbs-status-guide" aria-label="Deskripsi status tugas">
+    <?php foreach ($statusDescriptions as $sd): ?>
+        <div class="wbs-status-guide-item wbs-status-guide-item--<?= e($sd['key']) ?><?= $filterStatus !== '' ? ' is-focused' : '' ?>">
+            <div class="wbs-status-guide-head">
+                <?php if ($sd['key'] !== 'all'): ?>
+                    <span class="kanban-dot <?= e($sd['key']) ?>"></span>
+                <?php endif; ?>
+                <strong><?= e($sd['label']) ?></strong>
+            </div>
+            <p><?= e($sd['desc']) ?></p>
+        </div>
+    <?php endforeach; ?>
+</div>
+
+<form method="get" action="tasks.php" class="wbs-filter-bar">
+    <?php if ($filterStatus !== ''): ?>
+        <input type="hidden" name="status" value="<?= e($filterStatus) ?>">
+    <?php endif; ?>
+    <div class="wbs-filter-field wbs-filter-search">
+        <label for="wbsFilterQ">Cari Tugas</label>
+        <input id="wbsFilterQ" type="search" name="q" value="<?= e($filterQuery) ?>" placeholder="Judul, deskripsi, kelompok...">
+    </div>
+    <div class="wbs-filter-field">
+        <label for="wbsFilterClass">Kelas</label>
+        <select id="wbsFilterClass" name="class_id">
+            <option value="">Semua Kelas</option>
+            <?php foreach ($classes as $cl): ?>
+                <option value="<?= e($cl['id']) ?>" <?= strtolower($requestedClass) === strtolower((string) $cl['id']) ? 'selected' : '' ?>><?= e($cl['name']) ?></option>
+            <?php endforeach; ?>
+        </select>
+    </div>
+    <div class="wbs-filter-field">
+        <label for="wbsFilterGroup">Kelompok</label>
+        <select id="wbsFilterGroup" name="group">
+            <option value="">Semua Kelompok</option>
+            <?php foreach ($groups as $g): ?>
+                <option value="<?= e($g['id']) ?>" <?= strtolower($requestedGroup) === strtolower((string) $g['id']) ? 'selected' : '' ?>><?= e($g['name']) ?></option>
+            <?php endforeach; ?>
+        </select>
+    </div>
+    <div class="wbs-filter-field">
+        <label for="wbsFilterType">Resource</label>
+        <select id="wbsFilterType" name="task_type">
+            <option value="">Semua Resource</option>
+            <option value="github" <?= $filterType === 'github' ? 'selected' : '' ?>>GitHub</option>
+            <option value="gdocs" <?= $filterType === 'gdocs' ? 'selected' : '' ?>>Google Docs</option>
+            <option value="manual" <?= $filterType === 'manual' ? 'selected' : '' ?>>Manual</option>
+        </select>
+    </div>
+    <div class="wbs-filter-field">
+        <label for="wbsFilterWeek">Deadline</label>
+        <select id="wbsFilterWeek" name="week">
+            <option value="">Semua Minggu</option>
+            <?php foreach ($availableWeeks as $wk): ?>
+                <option value="<?= $wk ?>" <?= $filterWeek === $wk ? 'selected' : '' ?>>Minggu <?= $wk ?></option>
+            <?php endforeach; ?>
+        </select>
+    </div>
+    <div class="wbs-filter-actions">
+        <button class="btn primary small" type="submit">Terapkan</button>
+        <a class="btn secondary small" href="tasks.php">Reset</a>
+    </div>
+</form>
 
 <div class="task-board">
     <?php
@@ -423,68 +545,79 @@ foreach ($groups as $grp) {
                 <b><?= e($statusLabel) ?></b>
                 <span class="kanban-count"><?= count($subset) ?></span>
             </div>
-            <?php foreach ($subset as $t): ?>
-                <?php $tid = e($t['id']); ?>
-                <article class="kanban-card">
-                    <div class="kanban-card-top">
-                        <span class="task-tag"><?= e($t['weight']) ?>× bobot</span>
-                        <span class="pill blue-pill" style="font-size:9px;"><?= e($t['group_name'] ?? 'Kelompok') ?></span>
-                        <?php if (($t['task_type'] ?? '') === 'gdocs'): ?>
-                            <span class="pill" style="font-size:9px; background:#e8f5e9; color:#1b5e20;">📄 Docs</span>
-                        <?php elseif (($t['task_type'] ?? '') === 'github'): ?>
-                            <span class="pill" style="font-size:9px; background:#f3e8ff; color:#6b21a8;">🐙 Git</span>
-                        <?php endif; ?>
+            <div class="kanban-cards-scroll">
+                <?php if (!$subset): ?>
+                    <div class="kanban-empty-col">Tidak ada tugas pada status ini.</div>
+                <?php else: ?>
+                    <?php foreach ($subset as $t): ?>
+                        <?php $tid = e($t['id']); ?>
+                        <article class="kanban-card">
+                            <div class="kanban-card-top">
+                                <div class="kanban-card-badges">
+                                    <span class="wbs-badge wbs-badge--weight"><?= (int) $t['weight'] ?>×</span>
+                                    <span class="pill blue-pill" style="font-size:10px;"><?= e($t['group_name'] ?? 'Kelompok') ?></span>
+                                    <?php if (($t['task_type'] ?? '') === 'gdocs'): ?>
+                                        <span class="wbs-badge wbs-badge--gdocs">Google Docs</span>
+                                    <?php elseif (($t['task_type'] ?? '') === 'github'): ?>
+                                        <span class="wbs-badge wbs-badge--github">GitHub</span>
+                                    <?php endif; ?>
+                                </div>
 
-                        <div class="task-dropdown-wrap">
-                            <button type="button" class="task-dropdown-trigger" title="Opsi tugas" onclick="toggleTaskMenu('<?= $tid ?>', event)">
-                                •••
-                            </button>
-                            <div class="task-dropdown-menu" id="taskMenu-<?= $tid ?>" hidden>
-                                <a class="task-dropdown-item" href="task_detail.php?id=<?= urlencode((string) $t['id']) ?>">
-                                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
-                                    <span>Lihat Detail & Audit</span>
-                                </a>
-                                <?php if (!empty($canManageGroupMap[strtolower((string) ($t['group_id'] ?? ''))])): ?>
-                                <div class="task-dropdown-divider"></div>
-                                <form method="post" onsubmit="return confirm('Apakah kamu yakin ingin menghapus tugas ini? Data telemetry terkait juga akan dibersihkan.');">
-                                    <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
-                                    <input type="hidden" name="action" value="delete">
-                                    <input type="hidden" name="id" value="<?= $tid ?>">
-                                    <button type="submit" class="task-dropdown-item danger">
-                                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-                                        <span>Hapus Tugas</span>
+                                <div class="task-dropdown-wrap">
+                                    <button type="button" class="task-dropdown-trigger" title="Opsi tugas" aria-label="Menu aksi tugas <?= e($t['title']) ?>" onclick="toggleTaskMenu('<?= $tid ?>', event)">
+                                        •••
                                     </button>
-                                </form>
-                                <?php endif; ?>
+                                    <div class="task-dropdown-menu" id="taskMenu-<?= $tid ?>" hidden>
+                                        <a class="task-dropdown-item" href="task_detail.php?id=<?= urlencode((string) $t['id']) ?>">
+                                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                                            <span>Lihat Detail &amp; Audit</span>
+                                        </a>
+                                        <?php if (!empty($canManageGroupMap[strtolower((string) ($t['group_id'] ?? ''))])): ?>
+                                        <div class="task-dropdown-divider"></div>
+                                        <form method="post" onsubmit="return confirm('Apakah kamu yakin ingin menghapus tugas ini? Data telemetry terkait juga akan dibersihkan.');">
+                                            <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+                                            <input type="hidden" name="action" value="delete">
+                                            <input type="hidden" name="id" value="<?= $tid ?>">
+                                            <button type="submit" class="task-dropdown-item danger">
+                                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                                                <span>Hapus Tugas</span>
+                                            </button>
+                                        </form>
+                                        <?php endif; ?>
+                                    </div>
+                                </div>
                             </div>
-                        </div>
-                    </div>
-                    <h3><a href="task_detail.php?id=<?= urlencode((string) $t['id']) ?>" style="color:inherit; text-decoration:none;"><?= e($t['title']) ?></a></h3>
-                    <?php if (!empty($t['description'])): ?>
-                        <p style="font-size:11px; color:#7e849e; margin-top:4px;"><?= e($t['description']) ?></p>
-                    <?php endif; ?>
-                    <?php if (!empty($t['resource_url'])): ?>
-                        <div style="margin-top:6px; font-size:11px;">
-                            <a href="<?= e($t['resource_url']) ?>" target="_blank" rel="noopener noreferrer" style="color:#2563eb; text-decoration:underline;">
-                                <?= ($t['task_type'] ?? '') === 'gdocs' ? '📄 Buka Google Docs' : '🐙 Buka Repository' ?> ↗
-                            </a>
-                        </div>
-                    <?php endif; ?>
-                    <div class="kanban-card-bottom" style="margin-top:10px;">
-                        <span class="due-date">◷ <?= e($t['due_date'] ?? ('Minggu ' . ($t['target_week'] ?? 1))) ?></span>
-                        <form method="post" class="status-form">
-                            <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
-                            <input type="hidden" name="action" value="update">
-                            <input type="hidden" name="id" value="<?= $tid ?>">
-                            <select name="status" aria-label="Ubah status" onchange="this.form.submit()">
-                                <?php foreach (array_keys($columns) as $s): ?>
-                                    <option <?= $s === ($t['status'] ?? '') ? 'selected' : '' ?> value="<?= e($s) ?>"><?= e($s) ?></option>
-                                <?php endforeach; ?>
-                            </select>
-                        </form>
-                    </div>
-                </article>
-            <?php endforeach; ?>
+                            <div class="kanban-class-tag" title="<?= e(($t['class_name'] ?? 'Kelas') . ' · ' . ($t['semester_label'] ?? 'Semester')) ?>">
+                                <?= e(($t['class_name'] ?? 'Kelas') . ' · ' . ($t['semester_label'] ?? 'Semester')) ?><?= !empty($t['academic_year']) ? ' (' . e($t['academic_year']) . ')' : '' ?>
+                            </div>
+                            <h3><a href="task_detail.php?id=<?= urlencode((string) $t['id']) ?>" style="color:inherit; text-decoration:none;"><?= e($t['title']) ?></a></h3>
+                            <?php if (!empty($t['description'])): ?>
+                                <p class="kanban-card-desc"><?= e($t['description']) ?></p>
+                            <?php endif; ?>
+                            <?php if (!empty($t['resource_url'])): ?>
+                                <div class="kanban-resource-link">
+                                    <a href="<?= e($t['resource_url']) ?>" target="_blank" rel="noopener noreferrer">
+                                        <?= ($t['task_type'] ?? '') === 'gdocs' ? 'Buka Google Docs' : 'Buka Repository' ?> ↗
+                                    </a>
+                                </div>
+                            <?php endif; ?>
+                            <div class="kanban-card-bottom">
+                                <span class="due-date">◷ <?= e($t['due_date'] ?? ('Minggu ' . ($t['target_week'] ?? 1))) ?></span>
+                                <form method="post" class="status-form">
+                                    <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+                                    <input type="hidden" name="action" value="update">
+                                    <input type="hidden" name="id" value="<?= $tid ?>">
+                                    <select name="status" aria-label="Ubah status" onchange="this.form.submit()">
+                                        <?php foreach (array_keys($columns) as $s): ?>
+                                            <option <?= $s === ($t['status'] ?? '') ? 'selected' : '' ?> value="<?= e($s) ?>"><?= e($s) ?></option>
+                                        <?php endforeach; ?>
+                                    </select>
+                                </form>
+                            </div>
+                        </article>
+                    <?php endforeach; ?>
+                <?php endif; ?>
+            </div>
             <a class="kanban-add" href="#" onclick="openNewTaskModal(); return false;">＋ Tambah tugas</a>
         </section>
     <?php endforeach; ?>

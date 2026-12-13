@@ -914,6 +914,444 @@ function fs_compute_team_wbs_progress(array $tasks, string $teamId): array
     ];
 }
 
+/**
+ * Hitung seluruh dependency turunan dari suatu kelas sebelum penghapusan.
+ */
+function fs_get_class_dependencies(PDO $pdo, string $classId): array
+{
+    if (!valid_uuid($classId)) {
+        return [
+            'student_count'     => 0,
+            'team_count'        => 0,
+            'task_count'        => 0,
+            'telemetry_count'   => 0,
+            'integration_count' => 0,
+        ];
+    }
+
+    $stmt = $pdo->prepare("
+        SELECT
+            (SELECT COUNT(*) FROM public.group_members gm WHERE gm.group_id = CAST(:cid1 AS uuid)) AS student_count,
+            (SELECT COUNT(*) FROM public.groups tm WHERE tm.parent_group_id = CAST(:cid2 AS uuid) AND tm.group_type = 'team') AS team_count,
+            (SELECT COUNT(*) FROM public.tasks t LEFT JOIN public.groups tm ON tm.id = t.group_id WHERE t.group_id = CAST(:cid3 AS uuid) OR tm.parent_group_id = CAST(:cid4 AS uuid)) AS task_count,
+            (SELECT COUNT(*) FROM public.telemetry_logs tl LEFT JOIN public.groups tm ON tm.id = tl.group_id WHERE tl.group_id = CAST(:cid5 AS uuid) OR tm.parent_group_id = CAST(:cid6 AS uuid)) AS telemetry_count,
+            (SELECT COUNT(*) FROM public.groups g WHERE (g.id = CAST(:cid7 AS uuid) OR g.parent_group_id = CAST(:cid8 AS uuid)) AND (NULLIF(TRIM(COALESCE(g.github_repo_url, '')), '') IS NOT NULL OR NULLIF(TRIM(COALESCE(g.gdocs_file_id, '')), '') IS NOT NULL)) AS integration_count
+    ");
+    $stmt->execute([
+        'cid1' => $classId,
+        'cid2' => $classId,
+        'cid3' => $classId,
+        'cid4' => $classId,
+        'cid5' => $classId,
+        'cid6' => $classId,
+        'cid7' => $classId,
+        'cid8' => $classId,
+    ]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC) ?: [];
+
+    return [
+        'student_count'     => (int) ($row['student_count'] ?? 0),
+        'team_count'        => (int) ($row['team_count'] ?? 0),
+        'task_count'        => (int) ($row['task_count'] ?? 0),
+        'telemetry_count'   => (int) ($row['telemetry_count'] ?? 0),
+        'integration_count' => (int) ($row['integration_count'] ?? 0),
+    ];
+}
+
+/**
+ * Mekanisme konsisten bagi mahasiswa untuk keluar dari kelas yang diikutinya.
+ * Tidak menghapus telemetry historis, WEI, maupun akun mahasiswa.
+ *
+ * @return array{ok:bool, status:int, message:string, class_name?:string}
+ */
+function fs_leave_class(PDO $pdo, array $user, string $classId): array
+{
+    if (is_teacher($user)) {
+        return ['ok' => false, 'status' => 403, 'message' => 'Hanya mahasiswa yang dapat keluar dari kelas.'];
+    }
+    if (!valid_uuid($classId)) {
+        return ['ok' => false, 'status' => 400, 'message' => 'ID kelas tidak valid.'];
+    }
+
+    $userId = (string) ($user['id'] ?? '');
+    if (!valid_uuid($userId)) {
+        return ['ok' => false, 'status' => 403, 'message' => 'Identitas pengguna tidak valid.'];
+    }
+
+    $startedTx = !$pdo->inTransaction();
+    try {
+        if ($startedTx) {
+            $pdo->beginTransaction();
+        }
+
+        $classStmt = $pdo->prepare("
+            SELECT id::text AS id, name
+            FROM public.groups
+            WHERE id = CAST(:cid AS uuid) AND group_type = 'class'
+            LIMIT 1
+        ");
+        $classStmt->execute(['cid' => $classId]);
+        $classRow = $classStmt->fetch(PDO::FETCH_ASSOC);
+        if (!$classRow) {
+            if ($startedTx && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            return ['ok' => false, 'status' => 404, 'message' => 'Kelas tidak ditemukan.'];
+        }
+
+        $memberStmt = $pdo->prepare("
+            SELECT id::text AS id
+            FROM public.group_members
+            WHERE group_id = CAST(:cid AS uuid) AND user_id = CAST(:uid AS uuid)
+            LIMIT 1
+            FOR UPDATE
+        ");
+        $memberStmt->execute(['cid' => $classId, 'uid' => $userId]);
+        if (!$memberStmt->fetch()) {
+            if ($startedTx && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            return ['ok' => false, 'status' => 403, 'message' => 'Kamu tidak terdaftar sebagai anggota kelas ini.'];
+        }
+
+        // Cegah orphan team membership: periksa keanggotaan kelompok di kelas ini
+        $teamStmt = $pdo->prepare("
+            SELECT tm.name, gm.role_in_group
+            FROM public.group_members gm
+            JOIN public.groups tm ON tm.id = gm.group_id
+            WHERE tm.parent_group_id = CAST(:cid AS uuid)
+              AND tm.group_type = 'team'
+              AND gm.user_id = CAST(:uid AS uuid)
+            LIMIT 1
+        ");
+        $teamStmt->execute(['cid' => $classId, 'uid' => $userId]);
+        $teamRow = $teamStmt->fetch(PDO::FETCH_ASSOC);
+
+        if ($teamRow) {
+            if ($startedTx && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            $teamName = (string) ($teamRow['name'] ?? 'kelompok');
+            if (($teamRow['role_in_group'] ?? '') === 'ketua') {
+                return [
+                    'ok' => false,
+                    'status' => 409,
+                    'message' => "Kamu masih menjadi Project Manager (ketua) di kelompok \"$teamName\". Minta dosen pengampu mengalihkan peran Project Manager terlebih dahulu sebelum keluar dari kelas.",
+                ];
+            }
+            return [
+                'ok' => false,
+                'status' => 409,
+                'message' => "Kamu masih tergabung dalam kelompok \"$teamName\" di kelas ini. Selesaikan/keluar dari keanggotaan kelompok terlebih dahulu sebelum keluar dari kelas.",
+            ];
+        }
+
+        $delStmt = $pdo->prepare("
+            DELETE FROM public.group_members
+            WHERE group_id = CAST(:cid AS uuid) AND user_id = CAST(:uid AS uuid)
+        ");
+        $delStmt->execute(['cid' => $classId, 'uid' => $userId]);
+
+        if ($delStmt->rowCount() < 1) {
+            if ($startedTx && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            return ['ok' => false, 'status' => 409, 'message' => 'Keanggotaan kelas sudah tidak aktif.'];
+        }
+
+        if ($startedTx) {
+            $pdo->commit();
+        }
+
+        $className = (string) $classRow['name'];
+        log_activity('Keluar dari kelas', "Keluar dari kelas $className", 'warning');
+        return [
+            'ok'         => true,
+            'status'     => 200,
+            'message'    => 'Kamu telah keluar dari kelas ' . $className . '.',
+            'class_name' => $className,
+        ];
+    } catch (Throwable $e) {
+        if ($startedTx && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('FairShare fs_leave_class error: ' . $e->getMessage());
+        return ['ok' => false, 'status' => 500, 'message' => 'Gagal memproses keluar kelas: ' . $e->getMessage()];
+    }
+}
+
+/**
+ * Mekanisme konsisten bagi dosen pemilik untuk menghapus kelas kosong (tanpa data turunan).
+ * Memblokir penghapusan jika masih ada mahasiswa, kelompok, tugas, telemetry, atau integrasi.
+ *
+ * @return array{ok:bool, status:int, message:string, class_name?:string}
+ */
+function fs_delete_empty_class(PDO $pdo, array $user, string $classId, string $confirmName): array
+{
+    if (!is_teacher($user)) {
+        return ['ok' => false, 'status' => 403, 'message' => 'Hanya dosen pemilik kelas yang dapat menghapus kelas.'];
+    }
+    if (!valid_uuid($classId)) {
+        return ['ok' => false, 'status' => 400, 'message' => 'ID kelas tidak valid.'];
+    }
+
+    $userId = (string) ($user['id'] ?? '');
+    if (!valid_uuid($userId)) {
+        return ['ok' => false, 'status' => 403, 'message' => 'Identitas pengguna tidak valid.'];
+    }
+
+    $startedTx = !$pdo->inTransaction();
+    try {
+        if ($startedTx) {
+            $pdo->beginTransaction();
+        }
+
+        $classStmt = $pdo->prepare("
+            SELECT id::text AS id, name, created_by::text AS created_by, invite_code
+            FROM public.groups
+            WHERE id = CAST(:cid AS uuid) AND group_type = 'class'
+            LIMIT 1
+            FOR UPDATE
+        ");
+        $classStmt->execute(['cid' => $classId]);
+        $classRow = $classStmt->fetch(PDO::FETCH_ASSOC);
+
+        if (!$classRow) {
+            if ($startedTx && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            return ['ok' => false, 'status' => 404, 'message' => 'Kelas tidak ditemukan.'];
+        }
+
+        if (strtolower((string) $classRow['created_by']) !== strtolower($userId)) {
+            if ($startedTx && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            return ['ok' => false, 'status' => 403, 'message' => 'Akses ditolak: kamu bukan dosen pemilik kelas ini.'];
+        }
+
+        $className = (string) $classRow['name'];
+        if (trim($confirmName) !== trim($className)) {
+            if ($startedTx && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            return ['ok' => false, 'status' => 422, 'message' => 'Konfirmasi nama kelas tidak cocok. Ketik nama kelas persis seperti yang ditampilkan.'];
+        }
+
+        $deps = fs_get_class_dependencies($pdo, $classId);
+        $blockers = [];
+        if ($deps['student_count'] > 0) {
+            $blockers[] = $deps['student_count'] . ' mahasiswa';
+        }
+        if ($deps['team_count'] > 0) {
+            $blockers[] = $deps['team_count'] . ' kelompok';
+        }
+        if ($deps['task_count'] > 0) {
+            $blockers[] = $deps['task_count'] . ' tugas WBS';
+        }
+        if ($deps['telemetry_count'] > 0) {
+            $blockers[] = $deps['telemetry_count'] . ' log telemetri';
+        }
+        if ($deps['integration_count'] > 0) {
+            $blockers[] = $deps['integration_count'] . ' integrasi terhubung';
+        }
+
+        if ($blockers !== []) {
+            if ($startedTx && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            return [
+                'ok' => false,
+                'status' => 409,
+                'message' => 'Kelas tidak dapat dihapus karena masih memiliki data turunan (' . implode(', ', $blockers) . '). Data aktivitas dan kontribusi historis harus tetap terjaga.',
+            ];
+        }
+
+        $delStmt = $pdo->prepare("
+            DELETE FROM public.groups
+            WHERE id = CAST(:cid AS uuid)
+              AND group_type = 'class'
+              AND created_by = CAST(:uid AS uuid)
+        ");
+        $delStmt->execute(['cid' => $classId, 'uid' => $userId]);
+
+        if ($delStmt->rowCount() < 1) {
+            if ($startedTx && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            return ['ok' => false, 'status' => 409, 'message' => 'Kelas gagal dihapus atau sudah dihapus sebelumnya.'];
+        }
+
+        if ($startedTx) {
+            $pdo->commit();
+        }
+
+        log_activity('Kelas dihapus', "Kelas $className ({$classRow['invite_code']}) dihapus", 'warning');
+        return [
+            'ok'         => true,
+            'status'     => 200,
+            'message'    => 'Kelas ' . $className . ' berhasil dihapus.',
+            'class_name' => $className,
+        ];
+    } catch (Throwable $e) {
+        if ($startedTx && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('FairShare fs_delete_empty_class error: ' . $e->getMessage());
+        return ['ok' => false, 'status' => 500, 'message' => 'Gagal menghapus kelas: ' . $e->getMessage()];
+    }
+}
+
+/**
+ * Daftar deskripsi 5 status filter WBS.
+ * Saat $filterStatus kosong ('Semua'), mengembalikan seluruh 5 deskripsi.
+ * Saat satu status dipilih, mengembalikan hanya deskripsi status tersebut.
+ *
+ * @return array<string, array{key:string, label:string, desc:string}>
+ */
+function fs_wbs_status_descriptions(string $filterStatus = ''): array
+{
+    $all = [
+        'Semua' => [
+            'key'   => 'all',
+            'label' => 'Semua',
+            'desc'  => 'Menampilkan seluruh tugas WBS dari semua tahapan pengerjaan kelompok.',
+        ],
+        'Belum dikerjakan' => [
+            'key'   => 'todo',
+            'label' => 'Belum dikerjakan',
+            'desc'  => 'Tugas sudah direncanakan pada WBS dan menunggu untuk mulai dikerjakan.',
+        ],
+        'Dikerjakan' => [
+            'key'   => 'doing',
+            'label' => 'Dikerjakan',
+            'desc'  => 'Tugas sedang aktif dikerjakan oleh anggota kelompok.',
+        ],
+        'Review' => [
+            'key'   => 'review',
+            'label' => 'Review',
+            'desc'  => 'Hasil pengerjaan telah disiapkan dan sedang ditinjau tim atau dosen.',
+        ],
+        'Selesai' => [
+            'key'   => 'done',
+            'label' => 'Selesai',
+            'desc'  => 'Tugas telah tuntas dan memenuhi target WBS kelompok.',
+        ],
+    ];
+
+    $selected = trim($filterStatus);
+    if ($selected !== '' && isset($all[$selected])) {
+        return [$selected => $all[$selected]];
+    }
+    return $all;
+}
+
+/**
+ * Filter daftar tugas WBS secara konsisten menggunakan kombinasi status, pencarian, kelas, kelompok, resource, dan target minggu.
+ *
+ * @param array<int, array<string, mixed>> $tasks
+ * @param array<string, mixed> $criteria
+ * @return array<int, array<string, mixed>>
+ */
+function fs_filter_wbs_tasks(array $tasks, array $criteria): array
+{
+    $status = trim((string) ($criteria['status'] ?? ''));
+    $query = mb_strtolower(trim((string) ($criteria['q'] ?? '')));
+    $classId = strtolower(trim((string) ($criteria['class_id'] ?? '')));
+    $groupId = strtolower(trim((string) ($criteria['group'] ?? '')));
+    $taskType = strtolower(trim((string) ($criteria['task_type'] ?? '')));
+    $week = isset($criteria['week']) && $criteria['week'] !== '' ? (int) $criteria['week'] : 0;
+
+    return array_values(array_filter($tasks, static function (array $t) use ($status, $query, $classId, $groupId, $taskType, $week): bool {
+        if ($status !== '' && ($t['status'] ?? '') !== $status) {
+            return false;
+        }
+        if ($classId !== '' && strtolower((string) ($t['class_id'] ?? '')) !== $classId) {
+            return false;
+        }
+        if ($groupId !== '' && strtolower((string) ($t['group_id'] ?? '')) !== $groupId) {
+            return false;
+        }
+        if ($taskType !== '' && strtolower((string) ($t['task_type'] ?? 'manual')) !== $taskType) {
+            return false;
+        }
+        if ($week > 0 && (int) ($t['target_week'] ?? 0) !== $week) {
+            return false;
+        }
+        if ($query !== '') {
+            $haystack = mb_strtolower(
+                (string) ($t['title'] ?? '') . ' ' .
+                (string) ($t['description'] ?? '') . ' ' .
+                (string) ($t['group_name'] ?? '') . ' ' .
+                (string) ($t['class_name'] ?? '')
+            );
+            if (!str_contains($haystack, $query)) {
+                return false;
+            }
+        }
+        return true;
+    }));
+}
+
+/**
+ * Hitung ringkasan KPI & distribusi kontributor khusus mode Shadow V2 dari daftar event V2.
+ * Tidak pernah mencampur nilai WEI V1 (filtered_delta).
+ *
+ * @param array<int, array<string, mixed>> $v2Events
+ * @return array<string, mixed>
+ */
+function fs_compute_v2_task_summary(array $v2Events): array
+{
+    $counts = ['valid' => 0, 'consolidated' => 0, 'rejected' => 0, 'pending' => 0, 'legacy' => 0];
+    $unattributed = 0;
+    $totalWeight = 0.0;
+    $byMember = [];
+
+    foreach ($v2Events as $ev) {
+        $st = strtolower(trim((string) ($ev['v2_status'] ?? 'legacy')));
+        if (isset($counts[$st])) {
+            $counts[$st]++;
+        } else {
+            $counts['legacy']++;
+        }
+        if (!empty($ev['is_unattributed'])) {
+            $unattributed++;
+        }
+        if ($st === 'valid') {
+            $w = (float) ($ev['v2_weight'] ?? 0.0);
+            $totalWeight += $w;
+            $key = !empty($ev['is_unattributed'])
+                ? '__unattributed__'
+                : strtolower(trim((string) ($ev['user_id'] ?? $ev['contributor_name'] ?? 'unknown')));
+            if (!isset($byMember[$key])) {
+                $byMember[$key] = [
+                    'name'         => (string) ($ev['contributor_name'] ?? 'Anggota'),
+                    'valid_events' => 0,
+                    'total_weight' => 0.0,
+                    'share_pct'    => 0.0,
+                ];
+            }
+            $byMember[$key]['valid_events']++;
+            $byMember[$key]['total_weight'] += $w;
+        }
+    }
+
+    foreach ($byMember as &$m) {
+        $m['share_pct'] = $totalWeight > 0.0 ? round(($m['total_weight'] / $totalWeight) * 100.0, 1) : 0.0;
+    }
+    unset($m);
+
+    usort($byMember, static fn(array $a, array $b): int => $b['total_weight'] <=> $a['total_weight']);
+
+    return [
+        'total_events' => count($v2Events),
+        'counts'       => $counts,
+        'unattributed' => $unattributed,
+        'total_weight' => round($totalWeight, 4),
+        'members'      => $byMember,
+    ];
+}
+
 function all_tasks(): array
 {
     $sql = "

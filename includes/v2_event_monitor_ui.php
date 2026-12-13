@@ -153,6 +153,7 @@ function fs_render_v2_event_monitor_panel(array $allEvents, array $queryParams, 
     $buildUrl = static function (array $overrides) use ($taskId, $viewMode, $filters, $page): string {
         $params = array_merge([
             'id' => $taskId,
+            'audit_mode' => 'v2',
             'v2_view' => $viewMode,
             'v2_status' => $filters['status'],
             'v2_member' => $filters['member'],
@@ -566,6 +567,7 @@ function fs_render_v2_event_monitor_panel(array $allEvents, array $queryParams, 
 
         <form method="get" action="task_detail.php#v2-event-monitor" class="fs-v2-filter-bar">
             <input type="hidden" name="id" value="<?= e($taskId) ?>">
+            <input type="hidden" name="audit_mode" value="v2">
             <input type="hidden" name="v2_view" value="<?= e($viewMode) ?>">
             <div>
                 <label for="v2_status">Status V2</label>
@@ -608,7 +610,7 @@ function fs_render_v2_event_monitor_panel(array $allEvents, array $queryParams, 
             </div>
             <div class="fs-v2-filter-actions">
                 <button type="submit" class="fs-v2-btn-primary">Terapkan</button>
-                <a class="fs-v2-btn-secondary" href="<?= e('task_detail.php?id=' . urlencode($taskId) . '&v2_view=' . urlencode($viewMode) . '#v2-event-monitor') ?>">Reset</a>
+                <a class="fs-v2-btn-secondary" href="<?= e('task_detail.php?id=' . urlencode($taskId) . '&audit_mode=v2&v2_view=' . urlencode($viewMode) . '#v2-event-monitor') ?>">Reset</a>
             </div>
         </form>
 
