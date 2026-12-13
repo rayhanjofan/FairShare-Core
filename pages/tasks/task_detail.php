@@ -6,6 +6,7 @@ if (!defined('FS_ROOT')) {
 }
 
 require_once FS_ROOT . '/includes/smart_assignment.php';
+require_once FS_ROOT . '/includes/v2_event_monitor_ui.php';
 require_once FS_ROOT . '/integrations/google/google_service.php';
 
 $user = require_login();
@@ -132,6 +133,8 @@ if (!$task || !sa_can_access_task($task, $user)) {
 }
 $canManageResource = sa_can_manage_task_resource($task, $user);
 $activities = sa_task_activities($taskId, 100);
+$v2MonitorData = fs_v2_monitor_fetch_task_events_with_meta(require_db(), $task, $user, 1000);
+$v2MonitorEvents = $v2MonitorData['events'];
 $integration = fs_google_integration((string) $user['id']);
 $taskWei = fs_calculate_task_wei($taskId);
 
@@ -788,6 +791,9 @@ if ($error !== '') {
             </div>
         <?php endif; ?>
     </section>
+
+    <!-- PANEL 3B: V2 EVENT ACTIVITY MONITOR (SHADOW MODE) -->
+    <?= fs_render_v2_event_monitor_panel($v2MonitorEvents, $_GET, $taskId, ['is_truncated' => $v2MonitorData['is_truncated'], 'limit' => $v2MonitorData['limit']]) ?>
 
     <!-- PANEL 4: ZONA BAHAYA (HAPUS TUGAS) -->
     <section class="danger-zone-panel">
