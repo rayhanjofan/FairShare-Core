@@ -275,6 +275,80 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 flash("Kelompok <b>" . e($teamName) . "</b> berhasil dibentuk! Kode undangan kelompok: <b>" . e($teamInviteCode) . "</b>");
                 redirect("class_detail.php?id=" . urlencode($classId) . "#teams");
             }
+        } elseif ($action === 'join_team') {
+            if ($teacher) {
+                http_response_code(403);
+                exit('Dosen tidak dapat bergabung sebagai anggota kelompok.');
+            }
+
+            $teamCode = strtoupper(trim((string) ($_POST['invite_code'] ?? '')));
+            if ($teamCode === '') {
+                $error = 'Kode undangan kelompok wajib diisi.';
+            } else {
+                // Gunakan alur validasi yang sama dengan teams.php, dibatasi pada kelas ini
+                $findTeam = $pdo->prepare("
+                    SELECT id::text AS id, name, parent_group_id::text AS parent_group_id
+                    FROM public.groups
+                    WHERE (UPPER(invite_code) = :code OR id::text = :code_uuid)
+                      AND group_type = 'team'
+                    LIMIT 1
+                ");
+                $findTeam->execute([
+                    'code'      => $teamCode,
+                    'code_uuid' => strtolower($teamCode),
+                ]);
+                $targetTeam = $findTeam->fetch(PDO::FETCH_ASSOC);
+
+                if (!$targetTeam) {
+                    $error = 'Kelompok dengan kode undangan tersebut tidak ditemukan.';
+                } elseif (strtolower((string) ($targetTeam['parent_group_id'] ?? '')) !== strtolower($classId)) {
+                    $error = 'Kode kelompok tersebut tidak terdaftar pada kelas ini.';
+                } else {
+                    $targetTeamId = (string) $targetTeam['id'];
+
+                    // Pastikan mahasiswa belum terdaftar di kelompok mana pun pada kelas ini
+                    $checkOtherTeam = $pdo->prepare("
+                        SELECT tm.name FROM public.group_members gm
+                        JOIN public.groups tm ON tm.id = gm.group_id
+                        WHERE tm.parent_group_id = CAST(:cid AS uuid)
+                          AND tm.group_type = 'team'
+                          AND gm.user_id = CAST(:uid AS uuid)
+                        LIMIT 1
+                    ");
+                    $checkOtherTeam->execute(['cid' => $classId, 'uid' => (string) $user['id']]);
+                    $existingTeam = $checkOtherTeam->fetch(PDO::FETCH_ASSOC);
+
+                    if ($existingTeam) {
+                        $error = "Kamu sudah menjadi anggota kelompok '{$existingTeam['name']}' di kelas ini. Satu mahasiswa hanya boleh memiliki satu kelompok aktif per kelas.";
+                    } else {
+                        $joinStmt = $pdo->prepare("
+                            INSERT INTO public.group_members (
+                                id,
+                                group_id,
+                                user_id,
+                                role_in_group,
+                                peer_approval,
+                                joined_at
+                            ) VALUES (
+                                gen_random_uuid(),
+                                CAST(:gid AS uuid),
+                                CAST(:uid AS uuid),
+                                'anggota',
+                                FALSE,
+                                CURRENT_TIMESTAMP
+                            )
+                        ");
+                        $joinStmt->execute([
+                            'gid' => $targetTeamId,
+                            'uid' => (string) $user['id'],
+                        ]);
+
+                        log_activity('Bergabung ke kelompok', "Bergabung ke {$targetTeam['name']} di kelas {$class['name']}", 'success');
+                        flash("Berhasil bergabung ke kelompok <b>" . e($targetTeam['name']) . "</b>.");
+                        redirect("class_detail.php?id=" . urlencode($classId) . "#teams");
+                    }
+                }
+            }
         } elseif ($action === 'change_pm') {
             // Hanya Dosen pengampu yang dapat mengganti Project Manager kelompok
             if (!$teacher) {
@@ -651,10 +725,14 @@ $displayTasks = $teacher ? $tasks : array_values(array_filter($tasks, static fun
 layout_start($class['name'] . ' · Kelas', 'classes');
 ?>
 
+<div class="class-back-bar">
+    <a class="btn secondary small class-back-btn" href="classes.php">← Kembali ke Kelas Saya</a>
+</div>
+
 <div class="class-hero-banner">
     <div class="class-hero-content">
         <div class="class-hero-badge">
-            <span class="pill purple"><?= e($class['semester'] ?? 'Semester') ?></span>
+            <span class="pill purple"><?= e(fs_format_semester_label($class['semester'] ?? null)) ?></span>
             <span class="pill gray"><?= e($class['academic_year'] ?? '2025/2026') ?></span>
             <span class="pill blue-pill"><?= (int) ($class['duration_weeks'] ?? 16) ?> Minggu</span>
         </div>
@@ -738,10 +816,23 @@ layout_start($class['name'] . ' · Kelas', 'classes');
                 </div>
             </div>
             <div class="panel-actions">
-                <?php if ($teacher || (!$teacher && !$myTeamInClass)): ?>
+                <?php if ($teacher): ?>
                     <button class="btn primary" type="button" data-modal-open="createTeamModal">
                         ＋ Bentuk Kelompok
                     </button>
+                <?php elseif (!$myTeamInClass): ?>
+                    <?php if (count($teams) > 0): ?>
+                        <button class="btn secondary" type="button" data-modal-open="joinTeamModal">
+                            ＋ Gabung Kelompok
+                        </button>
+                    <?php else: ?>
+                        <span class="muted" style="font-size:12px;">Belum ada kelompok untuk digabung</span>
+                    <?php endif; ?>
+                    <button class="btn primary" type="button" data-modal-open="createTeamModal">
+                        ＋ Bentuk Kelompok
+                    </button>
+                <?php else: ?>
+                    <span class="status-badge good">Kelompok kamu: <?= e($myTeamInClass['name']) ?></span>
                 <?php endif; ?>
             </div>
         </div>
@@ -762,16 +853,17 @@ layout_start($class['name'] . ' · Kelas', 'classes');
                 <?php foreach ($teams as $t): ?>
                     <?php
                     $tMembers = $t['members'] ?? [];
-                    $tTasks = array_values(array_filter($tasks, fn($tk) => ($tk['group_id'] ?? '') === $t['id']));
-                    $tDone = count(array_filter($tTasks, fn($tk) => ($tk['status_db'] ?? '') === 'done'));
-                    $tRate = count($tTasks) > 0 ? round(($tDone / count($tTasks)) * 100) : 0;
+                    $tProg = fs_compute_team_wbs_progress($tasks, (string) $t['id']);
                     $pm = $t['project_manager'] ?? null;
+                    $hasDesc = trim((string) ($t['description'] ?? '')) !== '';
                     ?>
                     <article class="team-detail-card">
                         <div class="team-detail-head">
                             <div>
                                 <h3 class="team-detail-title"><?= e($t['name']) ?></h3>
-                                <p class="team-detail-desc"><?= e($t['description'] ?: 'Tidak ada deskripsi kelompok.') ?></p>
+                                <p class="team-detail-desc<?= $hasDesc ? '' : ' team-detail-desc--empty' ?>">
+                                    <?= $hasDesc ? e($t['description']) : 'Belum ada deskripsi kelompok.' ?>
+                                </p>
                             </div>
                             <div class="team-invite-pill">
                                 <span>KODE TIM: <b><?= e($t['invite_code']) ?></b></span>
@@ -788,7 +880,7 @@ layout_start($class['name'] . ' · Kelas', 'classes');
                             <span class="pm-name">
                                 <b><?= e($pm ? $pm['name'] : 'Belum ditetapkan') ?></b>
                                 <?php if ($pm && !empty($pm['nim_nip'])): ?>
-                                    <small class="muted">(NIM: <?= e($pm['nim_nip']) ?>)</small>
+                                    <small class="team-nim">NIM: <?= e($pm['nim_nip']) ?></small>
                                 <?php endif; ?>
                             </span>
                             <?php if ($teacher && count($tMembers) > 1): ?>
@@ -802,8 +894,27 @@ layout_start($class['name'] . ' · Kelas', 'classes');
 
                         <div class="team-meta-row">
                             <span>👥 <b><?= count($tMembers) ?></b> Mahasiswa</span>
-                            <span>☷ <b><?= count($tTasks) ?></b> Tugas WBS</span>
-                            <span>✓ <b><?= $tDone ?></b> Selesai (<?= $tRate ?>%)</span>
+                            <span>☷ <b><?= $tProg['total'] ?></b> Tugas WBS</span>
+                        </div>
+
+                        <div class="team-progress-box">
+                            <?php if ($tProg['total'] === 0): ?>
+                                <div class="team-progress-empty">Belum ada tugas WBS untuk kelompok ini.</div>
+                            <?php else: ?>
+                                <div class="team-progress-head">
+                                    <span>Progres Penyelesaian</span>
+                                    <b><?= $tProg['rate'] ?>% (<?= $tProg['done'] ?>/<?= $tProg['total'] ?> selesai)</b>
+                                </div>
+                                <div class="mini-progress green-progress">
+                                    <span style="width:<?= $tProg['rate'] ?>%"></span>
+                                </div>
+                                <div class="team-progress-breakdown">
+                                    <span class="tp-stat tp-stat--done"><?= $tProg['done'] ?> Selesai</span>
+                                    <span class="tp-stat tp-stat--doing"><?= $tProg['in_progress'] ?> Dikerjakan</span>
+                                    <span class="tp-stat tp-stat--review"><?= $tProg['review'] ?> Review</span>
+                                    <span class="tp-stat tp-stat--todo"><?= $tProg['todo'] ?> Belum dikerjakan</span>
+                                </div>
+                            <?php endif; ?>
                         </div>
 
                         <div class="team-members-list">
@@ -966,9 +1077,8 @@ layout_start($class['name'] . ' · Kelas', 'classes');
                                 <td><span class="pill blue-pill"><?= e($tk['group_name']) ?></span></td>
                                 <td>
                                     <?php $taskType = (string) ($tk['task_type'] ?? 'manual'); ?>
-                                    <span
-                                        class="status-badge <?= $taskType === 'gdocs' ? 'doing' : ($taskType === 'github' ? 'good' : '') ?>">
-                                        <?= e(match ($taskType) { 'gdocs' => 'Google Docs', 'github' => 'GitHub', default => 'Manual'}) ?>
+                                    <span class="wbs-badge wbs-badge--<?= e($taskType) ?>">
+                                        <?= e(match ($taskType) { 'gdocs' => 'Google Docs', 'github' => 'GitHub', default => 'Manual' }) ?>
                                     </span>
                                 </td>
                                 <td>
@@ -983,36 +1093,41 @@ layout_start($class['name'] . ' · Kelas', 'classes');
                                         <small class="muted">Tidak diperlukan</small>
                                     <?php endif; ?>
                                 </td>
-                                <td><span class="task-tag"><?= e($tk['weight']) ?>×</span></td>
+                                <td><span class="wbs-badge wbs-badge--weight"><?= (int) $tk['weight'] ?>×</span></td>
                                 <td><small>Minggu <?= (int) $tk['target_week'] ?></small></td>
                                 <td>
-                                    <span
-                                        class="status-badge <?= $tk['status_db'] === 'done' ? 'good' : ($tk['status_db'] === 'in_progress' ? 'doing' : '') ?>">
+                                    <?php
+                                    $statusClass = match ($tk['status_db'] ?? 'todo') {
+                                        'done' => 'good',
+                                        'in_progress' => 'doing',
+                                        'review' => 'review',
+                                        default => 'waiting',
+                                    };
+                                    ?>
+                                    <span class="status-badge <?= $statusClass ?>">
                                         <?= e($tk['status']) ?>
                                     </span>
                                 </td>
                                 <td>
-                                    <?php if ($canEditTask): ?>
-                                        <a class="btn secondary small"
-                                            href="task_detail.php?id=<?= urlencode((string) $tk['id']) ?>">Detail / Audit →</a>
-                                    <?php endif; ?>
-                                    <?php if ($canEditTask && !$teacher): ?>
-                                        <form method="post" style="display:inline; margin-top:6px;">
-                                            <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
-                                            <input type="hidden" name="action" value="update_task_status">
-                                            <input type="hidden" name="task_id" value="<?= e($tk['id']) ?>">
-                                            <select name="status" onchange="this.form.submit()"
-                                                style="font-size:11px; padding:3px 6px;">
-                                                <option value="todo" <?= $tk['status_db'] === 'todo' ? 'selected' : '' ?>>Belum
-                                                    dikerjakan</option>
-                                                <option value="in_progress" <?= $tk['status_db'] === 'in_progress' ? 'selected' : '' ?>>Dikerjakan</option>
-                                                <option value="review" <?= $tk['status_db'] === 'review' ? 'selected' : '' ?>>Review
-                                                </option>
-                                                <option value="done" <?= $tk['status_db'] === 'done' ? 'selected' : '' ?>>Selesai
-                                                </option>
-                                            </select>
-                                        </form>
-                                    <?php endif; ?>
+                                    <div class="task-action-group">
+                                        <?php if ($canEditTask): ?>
+                                            <a class="btn secondary small"
+                                                href="task_detail.php?id=<?= urlencode((string) $tk['id']) ?>">Detail / Audit →</a>
+                                        <?php endif; ?>
+                                        <?php if ($canEditTask && !$teacher): ?>
+                                            <form method="post" class="task-status-form">
+                                                <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+                                                <input type="hidden" name="action" value="update_task_status">
+                                                <input type="hidden" name="task_id" value="<?= e($tk['id']) ?>">
+                                                <select name="status" class="task-status-select" aria-label="Ubah status tugas" onchange="this.form.submit()">
+                                                    <option value="todo" <?= $tk['status_db'] === 'todo' ? 'selected' : '' ?>>Belum dikerjakan</option>
+                                                    <option value="in_progress" <?= $tk['status_db'] === 'in_progress' ? 'selected' : '' ?>>Dikerjakan</option>
+                                                    <option value="review" <?= $tk['status_db'] === 'review' ? 'selected' : '' ?>>Review</option>
+                                                    <option value="done" <?= $tk['status_db'] === 'done' ? 'selected' : '' ?>>Selesai</option>
+                                                </select>
+                                            </form>
+                                        <?php endif; ?>
+                                    </div>
                                 </td>
                             </tr>
                         <?php endforeach; ?>
@@ -1096,6 +1211,43 @@ layout_start($class['name'] . ' · Kelas', 'classes');
             <?php endif; ?>
         </div>
     </section>
+<?php endif; ?>
+
+<!-- MODAL GABUNG KELOMPOK (MAHASISWA) -->
+<?php if (!$teacher && !$myTeamInClass): ?>
+<div class="modal-overlay" id="joinTeamModal" hidden>
+    <div class="modal-box">
+        <div class="modal-head">
+            <div>
+                <h3>Gabung ke Kelompok</h3>
+                <small>Masukkan kode undangan kelompok di kelas <?= e($class['name']) ?>.</small>
+            </div>
+            <button class="modal-close" type="button" data-modal-close="joinTeamModal">✕</button>
+        </div>
+        <form method="post">
+            <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+            <input type="hidden" name="action" value="join_team">
+            <div class="modal-body">
+                <div class="form-group">
+                    <label>Kode Undangan Kelompok <span class="text-danger">*</span></label>
+                    <input
+                        name="invite_code"
+                        required
+                        maxlength="40"
+                        style="text-transform:uppercase; font-weight:700; letter-spacing:0.05em;"
+                        placeholder="Contoh: ALPH-92K">
+                    <small class="muted" style="display:block; margin-top:6px;">
+                        Satu mahasiswa hanya dapat bergabung ke satu kelompok aktif dalam kelas ini.
+                    </small>
+                </div>
+            </div>
+            <div class="modal-foot">
+                <button class="btn secondary" type="button" data-modal-close="joinTeamModal">Batal</button>
+                <button class="btn primary" type="submit">Gabung Kelompok →</button>
+            </div>
+        </form>
+    </div>
+</div>
 <?php endif; ?>
 
 <!-- MODAL BENTUK KELOMPOK -->

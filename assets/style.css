@@ -6204,3 +6204,295 @@ body {
     grid-template-columns: 1fr;
   }
 }
+
+
+/* ==========================================================================
+   STAGE I: CLASS & GROUP UI/UX FINALIZATION
+   ========================================================================== */
+.class-back-bar {
+  display: flex;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.class-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.team-detail-desc--empty {
+  font-style: italic;
+  opacity: 0.78;
+}
+
+.team-nim {
+  display: inline-block;
+  margin-left: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #6b7280;
+}
+
+:root[data-theme="dark"] .team-nim {
+  color: #b4bcda;
+}
+
+/* Team Progress Box inside Class Detail */
+.team-progress-box {
+  background: #f8f8fd;
+  border: 1px solid #ececf7;
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+}
+
+:root[data-theme="dark"] .team-progress-box {
+  background: #141730;
+  border-color: #2b2f58;
+}
+
+.team-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  margin-bottom: 7px;
+  color: #5b607a;
+}
+
+.team-progress-head b {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-theme="dark"] .team-progress-head {
+  color: #aeb5d2;
+}
+
+:root[data-theme="dark"] .team-progress-head b {
+  color: #edf0ff;
+}
+
+.team-progress-breakdown {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-top: 8px;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.tp-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tp-stat--done {
+  color: #159e70;
+}
+
+.tp-stat--doing {
+  color: #3b82f6;
+}
+
+.tp-stat--review {
+  color: #d97706;
+}
+
+.tp-stat--todo {
+  color: #6b7280;
+}
+
+:root[data-theme="dark"] .tp-stat--done {
+  color: #6ee7b7;
+}
+
+:root[data-theme="dark"] .tp-stat--doing {
+  color: #93c5fd;
+}
+
+:root[data-theme="dark"] .tp-stat--review {
+  color: #fcd34d;
+}
+
+:root[data-theme="dark"] .tp-stat--todo {
+  color: #a5aecb;
+}
+
+.team-progress-empty {
+  font-size: 11.5px;
+  color: #7c829e;
+  font-style: italic;
+}
+
+:root[data-theme="dark"] .team-progress-empty {
+  color: #9da6c7;
+}
+
+/* Standardized WBS Badges (GitHub, Google Docs, Manual, Bobot) */
+.wbs-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 24px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  vertical-align: middle;
+  border: 1px solid transparent;
+}
+
+.wbs-badge--github {
+  background: #e6f9f0;
+  color: #137a56;
+  border-color: #b7ebd4;
+}
+
+.wbs-badge--gdocs {
+  background: #eaf4ff;
+  color: #1d5fa8;
+  border-color: #c2dcfc;
+}
+
+.wbs-badge--manual {
+  background: #f3f4f8;
+  color: #4b5563;
+  border-color: #dcdfe8;
+}
+
+.wbs-badge--weight {
+  background: #f3f0ff;
+  color: #5b46e8;
+  border-color: #dcd4ff;
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-theme="dark"] .wbs-badge--github {
+  background: #133128;
+  color: #6ee7b7;
+  border-color: #245c4a;
+}
+
+:root[data-theme="dark"] .wbs-badge--gdocs {
+  background: #182b47;
+  color: #93c5fd;
+  border-color: #2c4c7a;
+}
+
+:root[data-theme="dark"] .wbs-badge--manual {
+  background: #232742;
+  color: #cbd5e1;
+  border-color: #3a4066;
+}
+
+:root[data-theme="dark"] .wbs-badge--weight {
+  background: #26233d;
+  color: #dcd5ff;
+  border-color: #48416e;
+}
+
+/* Status Badge semantic completeness */
+.status-badge.doing {
+  background: #eaf4ff;
+  color: #1d5fa8;
+}
+
+.status-badge.review {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+:root[data-theme="dark"] .status-badge.doing {
+  background: #182b47;
+  color: #93c5fd;
+}
+
+:root[data-theme="dark"] .status-badge.review {
+  background: #362814;
+  color: #fcd34d;
+}
+
+/* WBS Action Column Spacing (Stage D) */
+.task-action-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.task-status-form {
+  display: inline-flex;
+  margin: 0;
+}
+
+.task-status-select {
+  min-height: 30px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid #dcdce8;
+  background: #fff;
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+:root[data-theme="dark"] .task-status-select {
+  background: #101427;
+  color: #edf0ff;
+  border-color: #3a4160;
+}
+
+.class-tab-btn:focus-visible,
+.class-back-btn:focus-visible,
+.task-status-select:focus-visible,
+.class-card a:focus-visible {
+  outline: 2px solid #8b7cff;
+  outline-offset: 2px;
+}
+
+/* Responsive refinements for Class & Detail pages */
+@media (max-width: 900px) {
+  .class-hero-banner {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 22px 20px;
+  }
+
+  .class-code-card {
+    min-width: 0;
+  }
+}
+
+@media (max-width: 650px) {
+  .teams-container {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .team-detail-head {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .task-action-group {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .task-action-group .btn,
+  .task-status-form,
+  .task-status-select {
+    width: 100%;
+  }
+
+  .form-row-2 {
+    grid-template-columns: 1fr;
+  }
+}

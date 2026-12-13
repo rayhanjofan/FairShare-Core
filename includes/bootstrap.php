@@ -859,6 +859,61 @@ function ui_task_status(string $status): string
     };
 }
 
+/**
+ * Format label semester kelas agar konsisten antara format lama (Ganjil/Genap) dan numerik (1, 2, 3...).
+ */
+function fs_format_semester_label(?string $semester): string
+{
+    $raw = trim((string) $semester);
+    if ($raw === '') {
+        return 'Semester';
+    }
+    $lower = strtolower($raw);
+    if ($lower === 'ganjil') {
+        return 'Semester Ganjil';
+    }
+    if ($lower === 'genap') {
+        return 'Semester Genap';
+    }
+    if ($lower === 'pendek' || $lower === 'antara') {
+        return 'Semester Pendek';
+    }
+    if (ctype_digit($raw)) {
+        return 'Semester ' . $raw;
+    }
+    if (stripos($raw, 'semester ') === 0) {
+        return 'Semester ' . trim(substr($raw, 9));
+    }
+    return $raw;
+}
+
+/**
+ * Hitung progres WBS aktual untuk satu kelompok berdasarkan status tugas miliknya.
+ * Rumus: completed_tasks / total_tasks * 100.
+ */
+function fs_compute_team_wbs_progress(array $tasks, string $teamId): array
+{
+    $teamTasks = array_values(array_filter(
+        $tasks,
+        static fn(array $tk): bool => strtolower((string) ($tk['group_id'] ?? '')) === strtolower($teamId)
+    ));
+    $total = count($teamTasks);
+    $done = count(array_filter($teamTasks, static fn(array $tk): bool => ($tk['status_db'] ?? '') === 'done'));
+    $inProgress = count(array_filter($teamTasks, static fn(array $tk): bool => ($tk['status_db'] ?? '') === 'in_progress'));
+    $review = count(array_filter($teamTasks, static fn(array $tk): bool => ($tk['status_db'] ?? '') === 'review'));
+    $todo = count(array_filter($teamTasks, static fn(array $tk): bool => ($tk['status_db'] ?? '') === 'todo'));
+    $rate = $total > 0 ? (int) round(($done / $total) * 100) : 0;
+
+    return [
+        'total'       => $total,
+        'done'        => $done,
+        'in_progress' => $inProgress,
+        'review'      => $review,
+        'todo'        => $todo,
+        'rate'        => $rate,
+    ];
+}
+
 function all_tasks(): array
 {
     $sql = "

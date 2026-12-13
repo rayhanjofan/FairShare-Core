@@ -248,7 +248,7 @@ if ($error) {
                 <article class="class-card">
                     <div class="class-card-header">
                         <div class="class-card-badge">
-                            <span class="pill purple"><?= e($c['semester'] ?? 'Semester') ?></span>
+                            <span class="pill purple"><?= e(fs_format_semester_label($c['semester'] ?? null)) ?></span>
                             <span class="pill gray"><?= e($c['academic_year'] ?? '2025/2026') ?></span>
                         </div>
                         <?php if ($teacher): ?>
