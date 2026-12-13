@@ -79,9 +79,11 @@ function fs_v2_monitor_normalize_event(array $row): array
     };
 
     $rawEventType = trim((string) ($row['event_type'] ?? ''));
+    $metaEventType = trim((string) ($meta['event_type'] ?? ''));
+    $metaAction = trim((string) ($meta['action'] ?? ''));
     $activityType = $rawEventType !== ''
         ? $rawEventType
-        : trim((string) ($meta['event_type'] ?? $meta['action'] ?? 'activity'));
+        : ($metaEventType !== '' ? $metaEventType : ($metaAction !== '' ? $metaAction : 'activity'));
     $activityDetail = trim((string) ($meta['commit_message'] ?? $meta['description'] ?? $meta['document_title'] ?? ''));
     $activityName = $activityType !== '' ? $activityType : 'activity';
 
@@ -430,7 +432,6 @@ function fs_v2_monitor_fetch_task_events_with_meta(PDO $pdo, array $task, array 
             tl.group_id::text AS group_id,
             tl.user_id::text AS user_id,
             tl.source,
-            tl.event_type,
             tl.external_id,
             tl.activity_timestamp::text AS activity_timestamp,
             tl.raw_delta,

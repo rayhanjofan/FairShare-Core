@@ -153,6 +153,23 @@ $assert($evConsol['is_consolidated'] === true && $evConsol['progress_label'] ===
 // 5b. Reason & scoring_reason human labels
 $assert($evValid['reason'] === null && $evValid['reason_display'] === 'Tidak ada alasan tambahan dari evaluator' && str_contains($evValid['scoring_reason_label'], 'Commit substantif GitHub'), '5b. Null reason displays explicit fallback and scoring_reason has human label');
 
+// 5c. Event type fallback without tl.event_type column (production-compatible)
+$rowMetaEventType = $makeRow(['metadata' => ['event_type' => 'push_commit']]);
+unset($rowMetaEventType['event_type']);
+$rowMetaAction = $makeRow(['metadata' => ['action' => 'comment_added']]);
+unset($rowMetaAction['event_type']);
+$rowFallbackActivity = $makeRow();
+unset($rowFallbackActivity['event_type']);
+$evMetaEt = fs_v2_monitor_normalize_event($rowMetaEventType);
+$evMetaAct = fs_v2_monitor_normalize_event($rowMetaAction);
+$evFallbackAct = fs_v2_monitor_normalize_event($rowFallbackActivity);
+$assert(
+    $evMetaEt['activity_name'] === 'push_commit'
+    && $evMetaAct['activity_name'] === 'comment_added'
+    && $evFallbackAct['activity_name'] === 'activity',
+    '5c. Activity name resolves from metadata[event_type], metadata[action], or fallback activity without DB event_type column'
+);
+
 // 6. Event unattributed & attribution separation
 $evUnattr = fs_v2_monitor_normalize_event($makeRow([
     'id' => '11111111-1111-4111-8111-111111111116',

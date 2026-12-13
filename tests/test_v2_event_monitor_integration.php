@@ -71,11 +71,17 @@ $insTask = $pdo->prepare("INSERT INTO public.tasks (id, group_id, title, weight,
 $insTask->execute(['id' => $taskAId, 'gid' => $teamAId, 'title' => 'Integrasi V2 Monitor']);
 $insTask->execute(['id' => $taskBId, 'gid' => $teamBId, 'title' => 'Tugas Kelompok Lain']);
 
-$insTel = $pdo->prepare("INSERT INTO public.telemetry_logs (id, group_id, task_id, user_id, source, event_type, external_id, activity_timestamp, raw_delta, filtered_delta, metadata) VALUES (CAST(:id AS UUID), CAST(:gid AS UUID), CAST(:tid AS UUID), CAST(:uid AS UUID), :src, :etype, :ext, CAST(:ts AS TIMESTAMP), :raw, :filt, CAST(:meta AS JSONB))");
+// Ensure production-compatible schema check: telemetry_logs.event_type must NOT exist
+$colCheckStmt = $pdo->query("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'telemetry_logs' AND column_name = 'event_type'");
+$hasEventTypeCol = ((int) $colCheckStmt->fetchColumn()) > 0;
+$check('0. Production-compatible fixture: public.telemetry_logs does NOT have event_type column', !$hasEventTypeCol);
+
+$insTel = $pdo->prepare("INSERT INTO public.telemetry_logs (id, group_id, task_id, user_id, source, external_id, activity_timestamp, raw_delta, filtered_delta, metadata) VALUES (CAST(:id AS UUID), CAST(:gid AS UUID), CAST(:tid AS UUID), CAST(:uid AS UUID), :src, :ext, CAST(:ts AS TIMESTAMP), :raw, :filt, CAST(:meta AS JSONB))");
 
 $eventsSeed = [
-    ['10000000-0000-4000-8000-000000000001', $teamAId, $taskAId, $pmId, 'github', 'commit', 'ext_v2_1', '2026-12-12 03:15:00', 1.0, 1.0, [
+    ['10000000-0000-4000-8000-000000000001', $teamAId, $taskAId, $pmId, 'github', 'ext_v2_1', '2026-12-12 03:15:00', 1.0, 1.0, [
         'validation_status' => 'valid',
+        'event_type' => 'commit',
         'commit_message' => 'feat: implement v2 monitor query',
         '_fairshare_validation_v2' => [
             'version' => 2, 'mode' => 'shadow', 'shadow_status' => 'valid',
@@ -85,8 +91,9 @@ $eventsSeed = [
             'evaluation_confidence' => 'high', 'behavioral_flags' => [],
         ],
     ]],
-    ['10000000-0000-4000-8000-000000000002', $teamAId, $taskAId, $mhsId, 'gdocs', 'edit', 'ext_v2_2', '2026-12-12 03:05:00', 1.0, 1.0, [
+    ['10000000-0000-4000-8000-000000000002', $teamAId, $taskAId, $mhsId, 'gdocs', 'ext_v2_2', '2026-12-12 03:05:00', 1.0, 1.0, [
         'validation_status' => 'valid',
+        'action' => 'edit',
         'document_title' => 'Bab 3 Metodologi',
         '_fairshare_validation_v2' => [
             'version' => 2, 'mode' => 'shadow', 'shadow_status' => 'consolidated',
@@ -96,8 +103,9 @@ $eventsSeed = [
             'evaluation_confidence' => 'session_only', 'behavioral_flags' => ['repeated_micro_edit'],
         ],
     ]],
-    ['10000000-0000-4000-8000-000000000003', $teamAId, $taskAId, $mhsId, 'gdocs', 'edit', 'ext_v2_3', '2026-12-12 02:55:00', 1.0, 1.0, [
+    ['10000000-0000-4000-8000-000000000003', $teamAId, $taskAId, $mhsId, 'gdocs', 'ext_v2_3', '2026-12-12 02:55:00', 1.0, 1.0, [
         'validation_status' => 'valid',
+        'event_type' => 'edit',
         'document_title' => 'Bab 3 Metodologi',
         '_fairshare_validation_v2' => [
             'version' => 2, 'mode' => 'shadow', 'shadow_status' => 'valid',
@@ -107,8 +115,9 @@ $eventsSeed = [
             'evaluation_confidence' => 'high', 'behavioral_flags' => ['repeated_micro_edit'],
         ],
     ]],
-    ['10000000-0000-4000-8000-000000000004', $teamAId, $taskAId, null, 'github', 'commit', 'ext_v2_4', '2026-12-12 02:30:00', 1.0, 0.0, [
+    ['10000000-0000-4000-8000-000000000004', $teamAId, $taskAId, null, 'github', 'ext_v2_4', '2026-12-12 02:30:00', 1.0, 0.0, [
         'validation_status' => 'unattributed',
+        'event_type' => 'commit',
         'commit_message' => 'chore: unattributed commit',
         '_fairshare_validation_v2' => [
             'version' => 2, 'mode' => 'shadow', 'shadow_status' => 'rejected',
@@ -118,7 +127,7 @@ $eventsSeed = [
             'evaluation_confidence' => 'high', 'behavioral_flags' => [],
         ],
     ]],
-    ['10000000-0000-4000-8000-000000000005', $teamAId, $taskAId, $pmId, 'github', 'commit', 'ext_v2_5', '2026-12-12 02:10:00', 1.0, 1.0, [
+    ['10000000-0000-4000-8000-000000000005', $teamAId, $taskAId, $pmId, 'github', 'ext_v2_5', '2026-12-12 02:10:00', 1.0, 1.0, [
         'validation_status' => 'valid',
         'commit_message' => 'fix: pending detail',
         '_fairshare_validation_v2' => [
@@ -129,12 +138,13 @@ $eventsSeed = [
             'evaluation_confidence' => 'low', 'behavioral_flags' => ['missing_commit_detail'],
         ],
     ]],
-    ['10000000-0000-4000-8000-000000000006', $teamAId, $taskAId, $mhsId, 'gdocs', 'edit', 'ext_v2_6', '2026-12-11 10:00:00', 1.0, 1.0, [
+    ['10000000-0000-4000-8000-000000000006', $teamAId, $taskAId, $mhsId, 'gdocs', 'ext_v2_6', '2026-12-11 10:00:00', 1.0, 1.0, [
         'validation_status' => 'valid',
         'document_title' => 'Bab 1 Pendahuluan',
     ]],
-    ['10000000-0000-4000-8000-000000000007', $teamBId, $taskBId, $otherId, 'github', 'commit', 'ext_other_1', '2026-12-12 04:00:00', 1.0, 1.0, [
+    ['10000000-0000-4000-8000-000000000007', $teamBId, $taskBId, $otherId, 'github', 'ext_other_1', '2026-12-12 04:00:00', 1.0, 1.0, [
         'validation_status' => 'valid',
+        'event_type' => 'commit',
         'commit_message' => 'secret other team commit',
         '_fairshare_validation_v2' => [
             'version' => 2, 'mode' => 'shadow', 'shadow_status' => 'valid',
@@ -143,10 +153,10 @@ $eventsSeed = [
     ]],
 ];
 
-foreach ($eventsSeed as [$id, $gid, $tid, $uid, $src, $etype, $ext, $ts, $raw, $filt, $meta]) {
+foreach ($eventsSeed as [$id, $gid, $tid, $uid, $src, $ext, $ts, $raw, $filt, $meta]) {
     $insTel->execute([
         'id' => $id, 'gid' => $gid, 'tid' => $tid, 'uid' => $uid,
-        'src' => $src, 'etype' => $etype, 'ext' => $ext, 'ts' => $ts,
+        'src' => $src, 'ext' => $ext, 'ts' => $ts,
         'raw' => $raw, 'filt' => $filt, 'meta' => json_encode($meta),
     ]);
 }
@@ -225,7 +235,8 @@ if ($ready) {
         && str_contains($rDosen['body'], 'Digabung ke sesi')
         && str_contains($rDosen['body'], 'Tidak diakui V2')
         && str_contains($rDosen['body'], 'Menunggu evaluasi')
-        && str_contains($rDosen['body'], 'Belum dievaluasi V2'),
+        && str_contains($rDosen['body'], 'Belum dievaluasi V2')
+        && str_contains($rDosen['body'], '<b>activity</b>'),
         'status=' . $rDosen['status'] . ' len=' . strlen($rDosen['body'])
     );
 
