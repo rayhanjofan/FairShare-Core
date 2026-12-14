@@ -7440,12 +7440,17 @@ body {
   position: relative;
   display: inline-flex;
   align-items: center;
+  z-index: 30;
 }
 
 .team-action-trigger {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  min-height: 40px;
+  padding: 10px 16px;
+  font-size: 13px;
+  font-weight: 700;
 }
 
 .team-action-trigger .team-action-chevron {
@@ -7465,14 +7470,14 @@ body {
   position: absolute;
   top: calc(100% + 8px);
   right: 0;
-  width: 280px;
+  width: 288px;
   max-width: calc(100vw - 24px);
   padding: 8px;
-  border-radius: 13px;
+  border-radius: 14px;
   background: #ffffff;
   border: 1px solid #e5e7f2;
   box-shadow: 0 18px 40px rgba(17, 20, 46, 0.16);
-  z-index: 80;
+  z-index: 90;
   display: grid;
   gap: 4px;
 }
@@ -7583,35 +7588,77 @@ body {
   color: #94a3b8;
 }
 
-.team-layout--single {
+.team-layout.team-layout--single {
   display: block;
+  width: 100%;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.teams-list-panel {
+  width: 100%;
+  min-width: 0;
 }
 
 .team-cards-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: 20px;
+  width: 100%;
+  min-width: 0;
 }
 
 .team-cards-grid .group-card {
   margin-top: 0;
+  padding: 20px;
+  border-radius: 14px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
+  min-width: 0;
+  background: #ffffff;
+  border: 1px solid #e8e9f4;
+}
+
+:root[data-theme="dark"] .team-cards-grid .group-card {
+  background: #171a33;
+  border-color: #292d52;
+}
+
+.team-cards-grid .group-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  min-width: 0;
+}
+
+.team-cards-grid .group-symbol {
+  width: 42px;
+  height: 42px;
+  flex-shrink: 0;
+  border-radius: 12px;
+  font-size: 18px;
 }
 
 .group-title-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
   flex-wrap: wrap;
+  min-width: 0;
 }
 
 .group-title-row h3 {
-  font-size: 15px;
+  font-family: Manrope, "Plus Jakarta Sans", sans-serif;
+  font-size: 16px;
   font-weight: 800;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  color: var(--ink);
   margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .group-status-badges {
@@ -7619,81 +7666,158 @@ body {
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+  flex-wrap: wrap;
 }
 
 .group-class-meta {
-  font-size: 12px !important;
-  color: #6b7280 !important;
-  margin: 4px 0 0 !important;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #646a87;
+  margin: 6px 0 0;
+  min-width: 0;
+}
+
+.group-class-name {
+  font-weight: 700;
+  color: #3d4160;
+}
+
+.group-class-sep {
+  opacity: 0.6;
+}
+
+:root[data-theme="dark"] .group-title-row h3 {
+  color: #f1f3ff;
 }
 
 :root[data-theme="dark"] .group-class-meta {
-  color: #aeb5d2 !important;
+  color: #a6aecb;
 }
 
-.group-info-strip {
+:root[data-theme="dark"] .group-class-name {
+  color: #dde2f7;
+}
+
+.group-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 12px;
+  min-width: 0;
+}
+
+.group-pm-card,
+.group-invite-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 11px;
+  background: #f8f8fd;
+  border: 1px solid #ececf7;
+  min-width: 0;
+}
+
+:root[data-theme="dark"] .group-pm-card,
+:root[data-theme="dark"] .group-invite-card {
+  background: #12152b;
+  border-color: #272c4e;
+}
+
+.group-section-label {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #6b7280;
+  line-height: 1.2;
+}
+
+:root[data-theme="dark"] .group-section-label {
+  color: #94a3b8;
+}
+
+.group-pm-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 10px 14px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: #f8f8fd;
-  border: 1px solid #ececf7;
+  gap: 6px 10px;
+  min-width: 0;
 }
 
-:root[data-theme="dark"] .group-info-strip {
-  background: #111827;
-  border-color: #242b45;
+.group-pm-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 
-.group-pm-block {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  font-size: 12.5px;
+:root[data-theme="dark"] .group-pm-name {
+  color: #eef1ff;
 }
 
 .group-pm-badge {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 8px;
+  padding: 3px 9px;
   border-radius: 6px;
   font-size: 10.5px;
   font-weight: 800;
   background: linear-gradient(135deg, #ffd874, #f4b428);
-  color: #664600;
+  color: #5c3d00;
+  white-space: nowrap;
 }
 
-.group-invite-inline {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.group-invite-label {
-  font-size: 11px;
-  color: #6b7280;
+.group-pm-nim {
+  font-size: 12px;
   font-weight: 600;
+  color: #646a87;
+  line-height: 1.3;
+}
+
+:root[data-theme="dark"] .group-pm-nim {
+  color: #a6aecb;
+}
+
+.group-invite-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: nowrap;
+  min-width: 0;
 }
 
 .group-invite-val {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 800;
-  letter-spacing: 0.05em;
-  padding: 3px 8px;
-  border-radius: 6px;
+  letter-spacing: 0.04em;
+  padding: 5px 8px;
+  border-radius: 7px;
   background: #efedff;
   color: #5b46e8;
+  border: 1px solid #dfd8ff;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
-:root[data-theme="dark"] .group-invite-label {
-  color: #94a3b8;
+.group-copy-btn {
+  min-height: 30px;
+  padding: 5px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 :root[data-theme="dark"] .group-invite-val {
@@ -7705,36 +7829,91 @@ body {
 .group-members-section {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
+  padding-top: 2px;
+  min-width: 0;
 }
 
 .group-members-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 10.5px;
+  gap: 8px;
+  font-size: 11px;
   font-weight: 800;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.07em;
   color: #6b7280;
+}
+
+.group-members-count {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0;
+  color: #4f5573;
+}
+
+.group-members-empty {
+  font-size: 12.5px;
+  color: #6b7280;
+  margin: 0;
 }
 
 :root[data-theme="dark"] .group-members-head {
   color: #94a3b8;
 }
 
+:root[data-theme="dark"] .group-members-count,
+:root[data-theme="dark"] .group-members-empty {
+  color: #cbd5e1;
+}
+
 .group-member-list {
   display: flex;
   flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.team-cards-grid .member-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px 5px 5px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 1.3;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.team-cards-grid .member-chip .avatar {
+  width: 26px;
+  height: 26px;
+  font-size: 10.5px;
+  flex-shrink: 0;
+}
+
+.team-cards-grid .chip-label {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
+}
+
+.chip-name {
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .member-role-tag {
   font-size: 10px;
   font-weight: 700;
-  padding: 1px 6px;
+  padding: 2px 7px;
   border-radius: 999px;
   background: #e5e7eb;
-  color: #4b5563;
+  color: #374151;
+  flex-shrink: 0;
 }
 
 .member-role-tag.is-pm {
@@ -7754,16 +7933,41 @@ body {
 
 .group-card-foot {
   margin-top: auto;
+  padding-top: 14px;
+  border-top: 1px solid #eef0f7;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 12px 16px;
 }
 
-.group-foot-links,
+:root[data-theme="dark"] .group-card-foot {
+  border-top-color: #272c4e;
+}
+
+.group-foot-links {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+
+.group-foot-links .text-link {
+  font-size: 12px;
+}
+
 .group-foot-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 12px;
+}
+
+.group-foot-actions .btn.small {
+  min-height: 36px;
+  padding: 8px 14px;
+  font-size: 12px;
 }
 
 .team-empty-actions {
@@ -7774,9 +7978,21 @@ body {
   margin-top: 14px;
 }
 
+@media (max-width: 720px) {
+  .team-action-menu {
+    left: 0;
+    right: auto;
+  }
+}
+
 @media (max-width: 650px) {
   .team-cards-grid {
     grid-template-columns: 1fr;
+    gap: 16px;
+  }
+
+  .team-cards-grid .group-card {
+    padding: 16px;
   }
 
   .group-card-foot {
@@ -7791,11 +8007,6 @@ body {
   .group-foot-actions .btn {
     flex: 1 1 auto;
     justify-content: center;
-  }
-
-  .team-action-menu {
-    left: 0;
-    right: auto;
   }
 }
 

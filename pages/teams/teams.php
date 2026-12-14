@@ -438,33 +438,41 @@ if ($error) {
                                     <?php endif; ?>
                                 </div>
                             </div>
-                            <p class="group-class-meta">
-                                <b><?= e($className) ?></b> · <?= e($semesterLabel) ?><?= $academicYear !== '' ? ' (' . e($academicYear) . ')' : '' ?>
-                            </p>
+                            <div class="group-class-meta">
+                                <span class="group-class-name"><?= e($className) ?></span>
+                                <span class="group-class-sep" aria-hidden="true">·</span>
+                                <span class="group-class-term"><?= e($semesterLabel) ?><?= $academicYear !== '' ? ' (' . e($academicYear) . ')' : '' ?></span>
+                            </div>
                         </div>
                     </div>
 
-                    <div class="group-info-strip">
-                        <div class="group-pm-block">
-                            <span class="group-pm-badge">★ Project Manager</span>
-                            <b><?= e($pm ? $pm['name'] : 'Belum ditetapkan') ?></b>
+                    <div class="group-meta-grid">
+                        <div class="group-pm-card">
+                            <div class="group-section-label">PROJECT MANAGER</div>
+                            <div class="group-pm-row">
+                                <strong class="group-pm-name"><?= e($pm ? $pm['name'] : 'Belum ditetapkan') ?></strong>
+                                <span class="group-pm-badge">★ <?= $pm ? 'Project Manager' : 'Belum ada PM' ?></span>
+                            </div>
                             <?php if ($pm && !empty($pm['nim_nip']) && $canSeeCode): ?>
-                                <small class="team-nim">(NIM: <?= e($pm['nim_nip']) ?>)</small>
+                                <div class="group-pm-nim">NIM: <?= e($pm['nim_nip']) ?></div>
                             <?php endif; ?>
                         </div>
+
                         <?php if ($canSeeCode): ?>
-                            <div class="group-invite-inline">
-                                <span class="group-invite-label">Kode:</span>
-                                <code class="group-invite-val"><?= e($code) ?></code>
-                                <button
-                                    class="btn secondary small"
-                                    type="button"
-                                    data-copy="<?= e($code) ?>"
-                                    data-copy-message="Kode berhasil disalin"
-                                    aria-label="Salin kode undangan <?= e($code) ?>"
-                                    title="Salin kode undangan">
-                                    ⧉ Salin
-                                </button>
+                            <div class="group-invite-card">
+                                <div class="group-section-label">KODE UNDANGAN</div>
+                                <div class="group-invite-row">
+                                    <code class="group-invite-val"><?= e($code) ?></code>
+                                    <button
+                                        class="btn secondary small group-copy-btn"
+                                        type="button"
+                                        data-copy="<?= e($code) ?>"
+                                        data-copy-message="Kode berhasil disalin"
+                                        aria-label="Salin kode undangan <?= e($code) ?>"
+                                        title="Salin kode undangan">
+                                        ⧉ Salin Kode
+                                    </button>
+                                </div>
                             </div>
                         <?php endif; ?>
                     </div>
@@ -472,18 +480,18 @@ if ($error) {
                     <div class="group-members-section">
                         <div class="group-members-head">
                             <span>ANGGOTA KELOMPOK</span>
-                            <b><?= count($members) ?> anggota</b>
+                            <span class="group-members-count"><?= count($members) ?> anggota</span>
                         </div>
                         <?php if (!$members): ?>
-                            <p class="muted" style="font-size:12px; margin:4px 0 0;">Belum ada anggota terdaftar.</p>
+                            <p class="group-members-empty">Belum ada anggota terdaftar.</p>
                         <?php else: ?>
                             <div class="group-member-list">
                                 <?php foreach ($members as $m): ?>
                                     <?php $mIsPm = ($m['role_in_group'] ?? '') === 'ketua'; ?>
                                     <span class="member-chip <?= $mIsPm ? 'chip-pm' : '' ?>">
-                                        <span class="avatar"><?= e(mb_strtoupper(mb_substr($m['name'] ?? '?', 0, 1))) ?></span>
+                                        <span class="avatar" aria-hidden="true"><?= e(mb_strtoupper(mb_substr($m['name'] ?? '?', 0, 1))) ?></span>
                                         <span class="chip-label">
-                                            <?= e($m['name'] ?? 'Anggota') ?>
+                                            <span class="chip-name"><?= e($m['name'] ?? 'Anggota') ?></span>
                                             <span class="member-role-tag <?= $mIsPm ? 'is-pm' : '' ?>"><?= $mIsPm ? 'PM' : 'Anggota' ?></span>
                                         </span>
                                     </span>

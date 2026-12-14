@@ -925,6 +925,37 @@ function toast(message) {
   const trigger = root ? root.querySelector("[data-team-action-toggle]") : null;
   const menu = root ? root.querySelector("[data-team-action-menu]") : null;
 
+  const closeOtherPopups = () => {
+    const profilePanel = document.querySelector("[data-profile-panel]");
+    if (profilePanel && !profilePanel.hidden) {
+      profilePanel.hidden = true;
+      document.querySelector("[data-profile-toggle]")?.setAttribute("aria-expanded", "false");
+    }
+    const notifPanel = document.querySelector("[data-notification-panel]");
+    if (notifPanel && !notifPanel.hidden) {
+      notifPanel.hidden = true;
+      document.querySelector("[data-notification-toggle]")?.setAttribute("aria-expanded", "false");
+    }
+  };
+
+  const getEnabledItems = () => {
+    if (!menu) return [];
+    return Array.from(menu.querySelectorAll(".team-action-item:not([disabled]):not(.is-disabled)"));
+  };
+
+  const openMenu = (focusTarget = "first") => {
+    if (!menu || !trigger) return;
+    closeOtherPopups();
+    menu.hidden = false;
+    trigger.setAttribute("aria-expanded", "true");
+    trigger.classList.add("is-open");
+    const items = getEnabledItems();
+    if (items.length > 0) {
+      const target = focusTarget === "last" ? items[items.length - 1] : items[0];
+      target.focus();
+    }
+  };
+
   const closeMenu = (focusTrigger = false) => {
     if (!menu || !trigger) return;
     menu.hidden = true;
@@ -935,26 +966,43 @@ function toast(message) {
 
   if (trigger && menu) {
     trigger.addEventListener("click", (e) => {
+      e.preventDefault();
       e.stopPropagation();
-      const willOpen = menu.hidden;
-      menu.hidden = !willOpen;
-      trigger.setAttribute("aria-expanded", willOpen ? "true" : "false");
-      trigger.classList.toggle("is-open", willOpen);
-      if (willOpen) {
-        const firstEnabled = menu.querySelector(".team-action-item:not([disabled])");
-        if (firstEnabled) firstEnabled.focus();
+      if (menu.hidden) {
+        openMenu("first");
+      } else {
+        closeMenu(false);
+      }
+    });
+
+    trigger.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        openMenu("first");
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        openMenu("last");
+      } else if (e.key === "Escape" && !menu.hidden) {
+        e.preventDefault();
+        closeMenu(true);
       }
     });
 
     menu.addEventListener("keydown", (e) => {
-      const items = Array.from(menu.querySelectorAll(".team-action-item"));
+      const items = getEnabledItems();
       const idx = items.indexOf(document.activeElement);
       if (e.key === "ArrowDown") {
         e.preventDefault();
-        items[(idx + 1) % items.length]?.focus();
+        if (items.length > 0) items[(idx + 1) % items.length]?.focus();
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
-        items[(idx - 1 + items.length) % items.length]?.focus();
+        if (items.length > 0) items[(idx - 1 + items.length) % items.length]?.focus();
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        if (items.length > 0) items[0]?.focus();
+      } else if (e.key === "End") {
+        e.preventDefault();
+        if (items.length > 0) items[items.length - 1]?.focus();
       } else if (e.key === "Escape") {
         e.preventDefault();
         closeMenu(true);
