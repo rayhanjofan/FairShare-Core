@@ -12,6 +12,7 @@ declare(strict_types=1);
  */
 
 require_once __DIR__ . '/validation_v2.php';
+require_once __DIR__ . '/v2_event_monitor.php';
 
 /**
  * Muat dataset Shadow Validation V2 secara aman berdasarkan hak akses role pengguna.
@@ -213,10 +214,14 @@ function fs_get_shadow_v2_dataset(
             $consolidationNote = 'Flag: ' . implode(', ', array_map('strval', $flags));
         }
 
-        $v2Reason = trim((string) ($v2['reason'] ?? ''));
-        if ($v2Reason === '') {
-            $v2Reason = trim((string) ($v2['scoring_reason'] ?? ''));
+        $v2ReasonCode = trim((string) ($v2['scoring_reason'] ?? ''));
+        $v2ReasonRaw = trim((string) ($v2['reason'] ?? ''));
+        if ($v2ReasonRaw === '') {
+            $v2ReasonRaw = $v2ReasonCode;
         }
+        $v2ReasonHuman = $v2ReasonCode !== ''
+            ? fs_v2_monitor_human_scoring_reason($v2ReasonCode)
+            : ($v2ReasonRaw !== '' ? fs_v2_monitor_human_scoring_reason($v2ReasonRaw) : 'Tidak tersedia');
 
         $auditRows[] = [
             'id' => (string) ($row['id'] ?? ''),
@@ -231,7 +236,10 @@ function fs_get_shadow_v2_dataset(
             'v1_valid' => $isV1Valid,
             'v1_filtered_delta' => $v1Filt,
             'v2_status' => $shadowStatus,
-            'v2_reason' => $v2Reason !== '' ? $v2Reason : '—',
+            'v2_reason' => $v2ReasonRaw !== '' ? $v2ReasonRaw : '—',
+            'v2_reason_code' => $v2ReasonCode !== '' ? $v2ReasonCode : $v2ReasonRaw,
+            'v2_reason_human' => $v2ReasonHuman,
+            'v2_flags' => $flags,
             'v2_weight' => isset($v2['shadow_weight']) && $v2['shadow_weight'] !== null ? (float) $v2['shadow_weight'] : null,
             'v2_session_id' => isset($v2['session_id']) && trim((string) $v2['session_id']) !== '' ? (string) $v2['session_id'] : null,
             'v2_consolidation_note' => $consolidationNote !== '' ? $consolidationNote : '—',
@@ -273,11 +281,11 @@ function fs_shadow_v2_status_pill(string $status): string
 {
     $norm = strtolower(trim($status));
     return match ($norm) {
-        'valid' => '<span class="status-pill success">valid</span>',
-        'consolidated' => '<span class="status-pill warning">consolidated</span>',
-        'rejected' => '<span class="status-pill danger">rejected</span>',
-        'pending' => '<span class="status-pill muted">pending</span>',
-        default => '<span class="status-pill muted">' . e($norm !== '' ? $norm : 'unknown') . '</span>',
+        'valid' => '<span class="status-pill success">Valid</span>',
+        'consolidated' => '<span class="status-pill warning">Digabung ke sesi aktif</span>',
+        'rejected' => '<span class="status-pill danger">Ditolak</span>',
+        'pending' => '<span class="status-pill muted">Pending</span>',
+        default => '<span class="status-pill muted">' . e($norm !== '' ? ucfirst($norm) : 'Unknown') . '</span>',
     };
 }
 
@@ -305,13 +313,13 @@ function fs_render_shadow_v2_panel(array $dataset, array $options = []): string
 
     ob_start();
     ?>
-    <section class="panel shadow-v2-panel" style="margin-top:20px; border:1px solid rgba(45, 212, 191, 0.25);">
-        <div class="panel-heading" style="flex-wrap:wrap; gap:10px;">
+    <section class="panel shadow-v2-panel" id="shadow-v2">
+        <div class="panel-heading shadow-v2-heading">
             <div>
                 <div class="panel-title">Shadow Validation V2 Overview</div>
                 <div class="panel-sub">Ringkasan evaluasi eksperimental terhadap aktivitas Google Docs dan GitHub.</div>
             </div>
-            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <div class="shadow-v2-badges">
                 <span class="status-pill success">WEI V1 — Perhitungan Aktif</span>
                 <span class="status-pill warning">Shadow V2 — Mode Evaluasi / Eksperimental</span>
                 <?php if ($detailLink !== ''): ?>
@@ -320,7 +328,7 @@ function fs_render_shadow_v2_panel(array $dataset, array $options = []): string
             </div>
         </div>
 
-        <div class="flash" style="margin:12px 0 16px; background:rgba(45, 212, 191, 0.08); border-color:rgba(45, 212, 191, 0.3);">
+        <div class="shadow-v2-notice">
             <b>Catatan Akademik:</b> Shadow V2 belum digunakan sebagai dasar nilai akademik. Seluruh skor resmi tetap dihitung oleh <b>WEI V1 — Perhitungan Aktif</b>.
         </div>
 
@@ -333,39 +341,44 @@ function fs_render_shadow_v2_panel(array $dataset, array $options = []): string
                 </p>
             </div>
         <?php else: ?>
-            <div class="stats-grid" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:16px;">
+            <div class="stats-grid shadow-v2-kpis">
                 <article class="stat-card">
-                    <div class="stat-label">DIEVALUASI V2</div>
+                    <div class="stat-label">TOTAL DIEVALUASI V2</div>
                     <div class="stat-number"><?= $evaluated ?></div>
                     <div class="stat-foot"><?= $unevaluated > 0 ? $unevaluated . ' event pra-V2 tidak dihitung' : 'Seluruh event teramati dievaluasi' ?></div>
                 </article>
                 <article class="stat-card">
                     <div class="stat-label">V2 VALID</div>
-                    <div class="stat-number" style="color:var(--color-success,#2dd4bf)"><?= $valid ?></div>
+                    <div class="stat-number shadow-v2-num--success"><?= $valid ?></div>
                     <div class="stat-foot"><?= round(($valid / $evaluated) * 100, 1) ?>% dari event V2</div>
                 </article>
                 <article class="stat-card">
                     <div class="stat-label">V2 CONSOLIDATED</div>
-                    <div class="stat-number" style="color:var(--color-warning,#f59e0b)"><?= $consolidated ?></div>
+                    <div class="stat-number shadow-v2-num--warning"><?= $consolidated ?></div>
                     <div class="stat-foot">Digabung ke sesi aktif</div>
                 </article>
                 <article class="stat-card">
-                    <div class="stat-label">V2 REJECTED / LAINNYA</div>
-                    <div class="stat-number" style="color:var(--color-danger,#f87171)"><?= $rejected + $pending + $other ?></div>
-                    <div class="stat-foot">Rejected: <?= $rejected ?> · Pending: <?= $pending ?></div>
+                    <div class="stat-label">V2 REJECTED</div>
+                    <div class="stat-number shadow-v2-num--danger"><?= $rejected ?></div>
+                    <div class="stat-foot">Tidak lolos filter kualitas V2</div>
+                </article>
+                <article class="stat-card">
+                    <div class="stat-label">PENDING / LEGACY</div>
+                    <div class="stat-number"><?= $pending + $unevaluated + $other ?></div>
+                    <div class="stat-foot">Pending: <?= $pending ?> · Legacy pra-V2: <?= $unevaluated ?></div>
                 </article>
             </div>
 
             <?php if ($showComparison): ?>
-                <div style="margin-top:18px; padding-top:14px; border-top:1px solid rgba(255,255,255,0.08);">
-                    <div class="panel-heading" style="margin-bottom:10px;">
+                <div class="shadow-v2-section">
+                    <div class="panel-heading shadow-v2-subhead">
                         <div>
-                            <div class="panel-title" style="font-size:1rem;">Perbandingan WEI V1 vs Shadow V2</div>
+                            <div class="panel-title">Perbandingan WEI V1 vs Shadow V2</div>
                             <div class="panel-sub">Membandingkan kelayakan event dan simulasi dampak bobot V2 tanpa mengubah WEI V1.</div>
                         </div>
                     </div>
 
-                    <div class="stats-grid" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:14px;">
+                    <div class="stats-grid shadow-v2-cmp-kpis">
                         <article class="stat-card">
                             <div class="stat-label">EVENT VALID (WEI V1)</div>
                             <div class="stat-number"><?= (int) ($dataset['v1_valid_count'] ?? 0) ?></div>
@@ -390,22 +403,26 @@ function fs_render_shadow_v2_panel(array $dataset, array $options = []): string
 
                     <?php if (!empty($dataset['wei_comparison'])): ?>
                         <div class="table-wrap">
-                            <table>
+                            <table class="data-table shadow-comparison-table">
                                 <thead>
                                     <tr>
                                         <th>Anggota</th>
-                                        <th>WEI V1 — Perhitungan Aktif</th>
-                                        <th>Simulasi Shadow V2</th>
-                                        <th>Selisih Potensial</th>
+                                        <th class="num-col">WEI V1 <span class="th-sub">Resmi</span></th>
+                                        <th class="num-col">Simulasi Shadow V2</th>
+                                        <th class="num-col">Selisih Potensial</th>
                                     </tr>
                                 </thead>
                                 <tbody>
                                     <?php foreach ($dataset['wei_comparison'] as $cmp): ?>
                                         <tr>
                                             <td><b><?= e((string) ($cmp['name'] ?? 'Anggota')) ?></b></td>
-                                            <td><?= $cmp['wei_v1_percent'] !== null ? number_format((float) $cmp['wei_v1_percent'], 2) . '%' : 'Belum cukup data' ?></td>
-                                            <td><?= $cmp['wei_v2_simulated_percent'] !== null ? number_format((float) $cmp['wei_v2_simulated_percent'], 2) . '%' : 'Belum cukup data' ?></td>
-                                            <td>
+                                            <td class="num-col">
+                                                <?= $cmp['wei_v1_percent'] !== null ? number_format((float) $cmp['wei_v1_percent'], 2) . '%' : '<span class="muted">Belum cukup data</span>' ?>
+                                            </td>
+                                            <td class="num-col">
+                                                <?= $cmp['wei_v2_simulated_percent'] !== null ? number_format((float) $cmp['wei_v2_simulated_percent'], 2) . '%' : '<span class="muted">Belum cukup data</span>' ?>
+                                            </td>
+                                            <td class="num-col">
                                                 <?php if ($cmp['wei_diff_percent'] !== null): ?>
                                                     <?php $diff = (float) $cmp['wei_diff_percent']; ?>
                                                     <span class="status-pill <?= abs($diff) < 0.01 ? 'muted' : ($diff > 0 ? 'success' : 'warning') ?>">
@@ -420,29 +437,32 @@ function fs_render_shadow_v2_panel(array $dataset, array $options = []): string
                                 </tbody>
                             </table>
                         </div>
+                        <p class="shadow-v2-footnote">
+                            Catatan persentase: Nilai <code>0.00%</code> menandakan belum ada event valid pada metode tersebut, sedangkan <code>100.00%</code> muncul jika hanya satu anggota memiliki event valid. Simulasi ini tidak memengaruhi skor WEI V1 resmi.
+                        </p>
                     <?php endif; ?>
                 </div>
             <?php endif; ?>
 
             <?php if ($showDetail && !empty($dataset['audit_rows'])): ?>
-                <div style="margin-top:18px; padding-top:14px; border-top:1px solid rgba(255,255,255,0.08);">
-                    <div class="panel-heading" style="margin-bottom:10px;">
+                <div class="shadow-v2-section">
+                    <div class="panel-heading shadow-v2-subhead">
                         <div>
-                            <div class="panel-title" style="font-size:1rem;">Telemetry Audit Detail (Shadow V2)</div>
-                            <div class="panel-sub">Rincian status V1 vs V2, alasan, bobot evaluasi, Session ID, dan keterangan konsolidasi.</div>
+                            <div class="panel-title">Telemetry Audit Detail (Shadow V2)</div>
+                            <div class="panel-sub">Rincian status V1 vs V2, alasan evaluasi yang mudah dibaca, bobot, Session ID, dan keterangan konsolidasi.</div>
                         </div>
                     </div>
                     <div class="table-wrap">
-                        <table>
+                        <table class="data-table shadow-audit-table">
                             <thead>
                                 <tr>
-                                    <th>Waktu (WIB)</th>
+                                    <th>Waktu</th>
                                     <th>Sumber</th>
-                                    <th>Tugas / Anggota</th>
+                                    <th>Tugas &amp; Kontributor</th>
                                     <th>Status V1</th>
                                     <th>Status V2</th>
-                                    <th>Alasan V2</th>
-                                    <th>Bobot V2</th>
+                                    <th>Alasan Evaluasi</th>
+                                    <th class="num-col">Bobot Evaluasi</th>
                                     <th>Session ID</th>
                                     <th>Keterangan Konsolidasi</th>
                                 </tr>
@@ -453,20 +473,87 @@ function fs_render_shadow_v2_panel(array $dataset, array $options = []): string
                                     $wibTime = $ar['activity_timestamp'] !== ''
                                         ? fs_format_utc_to_jakarta($ar['activity_timestamp'], 'd M Y H:i') . ' WIB'
                                         : '—';
+                                    $rawWeight = $ar['v2_weight'];
+                                    if ($rawWeight === null) {
+                                        $weightDisplay = '—';
+                                        $weightPrecision = '—';
+                                    } elseif ($rawWeight >= 0.0 && $rawWeight <= 1.0) {
+                                        $weightDisplay = number_format($rawWeight * 100, 1) . '%';
+                                        $weightPrecision = number_format($rawWeight, 4);
+                                    } else {
+                                        $weightDisplay = number_format($rawWeight, 2);
+                                        $weightPrecision = number_format($rawWeight, 4);
+                                    }
+                                    $sessionId = $ar['v2_session_id'];
+                                    $sessionShort = $sessionId !== null
+                                        ? (strlen($sessionId) > 12 ? substr($sessionId, 0, 12) . '…' : $sessionId)
+                                        : null;
+                                    $reasonCode = trim((string) ($ar['v2_reason_code'] ?? $ar['v2_reason'] ?? ''));
+                                    $reasonHuman = trim((string) ($ar['v2_reason_human'] ?? ''));
+                                    $flags = is_array($ar['v2_flags'] ?? null) ? $ar['v2_flags'] : [];
+                                    $isConsolidated = strtolower((string) ($ar['v2_status'] ?? '')) === 'consolidated';
                                     ?>
                                     <tr>
-                                        <td><small><?= e($wibTime) ?></small></td>
+                                        <td class="nowrap-cell"><small><?= e($wibTime) ?></small></td>
                                         <td><span class="pill blue-pill"><?= e($ar['source']) ?></span></td>
                                         <td>
-                                            <b><?= e($ar['task_title']) ?></b><br>
-                                            <small class="muted"><?= e($ar['user_name']) ?> · <?= e($ar['group_name']) ?></small>
+                                            <div class="v2-task-cell">
+                                                <strong><?= e($ar['task_title']) ?></strong>
+                                                <small class="muted"><?= e($ar['user_name']) ?> · <?= e($ar['group_name']) ?></small>
+                                            </div>
                                         </td>
-                                        <td><span class="status-pill <?= $ar['v1_valid'] ? 'success' : 'muted' ?>"><?= e($ar['v1_status']) ?></span></td>
+                                        <td>
+                                            <span class="status-pill <?= $ar['v1_valid'] ? 'success' : 'muted' ?>">
+                                                <?= e($ar['v1_valid'] ? 'Valid' : ucfirst((string) $ar['v1_status'])) ?>
+                                            </span>
+                                        </td>
                                         <td><?= fs_shadow_v2_status_pill((string) $ar['v2_status']) ?></td>
-                                        <td><code><?= e($ar['v2_reason']) ?></code></td>
-                                        <td><?= $ar['v2_weight'] !== null ? number_format((float) $ar['v2_weight'], 4) : '—' ?></td>
-                                        <td><?= $ar['v2_session_id'] !== null ? '<code>' . e(substr($ar['v2_session_id'], 0, 18)) . '</code>' : '<span class="muted">—</span>' ?></td>
-                                        <td><small><?= e($ar['v2_consolidation_note']) ?></small></td>
+                                        <td>
+                                            <div class="v2-reason-cell">
+                                                <span class="v2-reason-human"><?= e($reasonHuman !== '' ? $reasonHuman : $ar['v2_reason']) ?></span>
+                                                <details class="v2-audit-details">
+                                                    <summary>Detail teknis</summary>
+                                                    <div class="v2-audit-details-body">
+                                                        <div><span>Kode alasan:</span> <code><?= e($reasonCode !== '' ? $reasonCode : '—') ?></code></div>
+                                                        <div><span>Bobot presisi:</span> <code><?= e($weightPrecision) ?></code></div>
+                                                        <?php if ($sessionId !== null): ?>
+                                                            <div><span>Session ID penuh:</span> <code><?= e($sessionId) ?></code></div>
+                                                        <?php endif; ?>
+                                                        <?php if ($flags !== []): ?>
+                                                            <div><span>Behavioral flags:</span> <code><?= e(implode(', ', array_map('strval', $flags))) ?></code></div>
+                                                        <?php endif; ?>
+                                                    </div>
+                                                </details>
+                                            </div>
+                                        </td>
+                                        <td class="num-col nowrap-cell">
+                                            <strong><?= e($weightDisplay) ?></strong>
+                                        </td>
+                                        <td class="nowrap-cell">
+                                            <?php if ($sessionId !== null && $sessionShort !== null): ?>
+                                                <div class="v2-session-cell">
+                                                    <code title="<?= e($sessionId) ?>"><?= e($sessionShort) ?></code>
+                                                    <button
+                                                        type="button"
+                                                        class="btn secondary small v2-copy-session-btn"
+                                                        data-copy="<?= e($sessionId) ?>"
+                                                        data-copy-message="Session ID berhasil disalin"
+                                                        aria-label="Salin Session ID <?= e($sessionId) ?>"
+                                                        title="Salin Session ID penuh">
+                                                        Salin
+                                                    </button>
+                                                </div>
+                                            <?php else: ?>
+                                                <span class="muted">—</span>
+                                            <?php endif; ?>
+                                        </td>
+                                        <td>
+                                            <?php if ($isConsolidated): ?>
+                                                <span class="status-pill warning">Digabung ke sesi aktif</span>
+                                            <?php else: ?>
+                                                <small><?= e($ar['v2_consolidation_note']) ?></small>
+                                            <?php endif; ?>
+                                        </td>
                                     </tr>
                                 <?php endforeach; ?>
                             </tbody>

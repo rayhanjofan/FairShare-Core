@@ -42,45 +42,72 @@ if (!$analytics) {
 
 $taskProgress = $analytics['task_progress'];
 $tasks = fs_get_task_activity_summary($teamId);
+$shadowV2 = fs_get_shadow_v2_dataset($user, require_db(), $teamId);
+
+$pmMember = null;
+foreach ($analytics['members'] as $m) {
+    if (($m['role_in_group'] ?? '') === 'ketua') {
+        $pmMember = $m;
+        break;
+    }
+}
+$pmName = $pmMember ? (string) ($pmMember['student_name'] ?? 'Belum ditetapkan') : 'Belum ditetapkan';
+$semesterLabel = !empty($analytics['semester']) ? fs_format_semester_label($analytics['semester']) : '';
+$academicYear = trim((string) ($analytics['academic_year'] ?? ''));
 
 layout_start('Analitik Tim · ' . $analytics['team_name'], 'teams');
 
-$headingAction = '<div style="display:flex; gap:8px; align-items:center;">'
-    . '<a class="btn secondary" href="tasks.php?group=' . urlencode($teamId) . '">Kelola Tugas WBS →</a>'
+$headingAction = '<div class="team-detail-actions">'
+    . '<a class="btn secondary" href="teams.php">← Kelompok</a>'
+    . '<a class="btn primary" href="tasks.php?group=' . urlencode($teamId) . '">Kelola Tugas WBS →</a>'
     . ($teacher ? '<a class="btn secondary" href="reports.php?class_id=' . urlencode($analytics['class_id']) . '">Laporan Kelas ↗</a>' : '')
     . '</div>';
+
+$headingDesc = $analytics['class_name']
+    . ($semesterLabel !== '' ? ' · ' . $semesterLabel : '')
+    . ($academicYear !== '' ? ' (' . $academicYear . ')' : '')
+    . ' · PM: ' . $pmName
+    . ' · ' . (int) $analytics['member_count'] . ' anggota'
+    . ($analytics['lecturer_name'] ? ' · Dosen: ' . $analytics['lecturer_name'] : '');
 
 page_heading(
     'ANALISIS / TEAM ANALYTICS',
     $analytics['team_name'],
-    'Kelas: ' . $analytics['class_name'] . ($analytics['semester'] ? ' · Semester ' . $analytics['semester'] : '') . ($analytics['academic_year'] ? ' (' . $analytics['academic_year'] . ')' : '') . ' · Dosen: ' . ($analytics['lecturer_name'] ?: '—'),
+    $headingDesc,
     $headingAction
 );
 ?>
 
-<!-- RINGKASAN TIM: STATISTIK UTAMA DARI DATABASE -->
-<div class="stats-grid four-stats" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:16px; margin-bottom:20px;">
+<!-- HEADER META & NAVIGASI BAGIAN -->
+<nav class="monitoring-tabs team-detail-nav" aria-label="Navigasi bagian analitik tim">
+    <a class="monitoring-tab active" href="#anggota-tim">Anggota Tim</a>
+    <a class="monitoring-tab" href="#aktivitas-wbs">Aktivitas &amp; Tugas WBS</a>
+    <a class="monitoring-tab" href="#wei-v1">WEI V1</a>
+    <a class="monitoring-tab" href="#shadow-v2">Shadow V2</a>
+</nav>
+
+<!-- RINGKASAN KPI UTAMA -->
+<div class="stats-grid four-stats team-detail-kpis">
     <article class="stat-card">
         <div class="stat-top">
-            <span class="stat-label">ANGGOTA TIM</span>
+            <span class="stat-label">JUMLAH ANGGOTA</span>
             <span class="stat-icon blue">♧</span>
         </div>
         <div class="stat-number"><?= (int) $analytics['member_count'] ?><small> mahasiswa</small></div>
         <div class="stat-foot">
-            <span class="pill blue-pill">Keanggotaan Aktif</span>
-            <span class="muted"><?= e($analytics['team_name']) ?></span>
+            <span class="pill blue-pill">PM: <?= e($pmName) ?></span>
         </div>
     </article>
 
     <article class="stat-card">
         <div class="stat-top">
-            <span class="stat-label">PROGRES TUGAS WBS</span>
+            <span class="stat-label">TOTAL TUGAS WBS</span>
             <span class="stat-icon green">✓</span>
         </div>
-        <div class="stat-number"><?= number_format((float) ($taskProgress['completion_percentage'] ?? 0), 1) ?><small>%</small></div>
+        <div class="stat-number"><?= (int) ($taskProgress['total_tasks'] ?? 0) ?><small> tugas</small></div>
         <div class="stat-foot">
-            <span class="pill green-pill"><?= (int) ($taskProgress['completed_tasks'] ?? 0) ?> / <?= (int) ($taskProgress['total_tasks'] ?? 0) ?> tugas</span>
-            <span class="muted">selesai</span>
+            <span class="pill green-pill"><?= number_format((float) ($taskProgress['completion_percentage'] ?? 0), 1) ?>% selesai</span>
+            <span class="muted"><?= (int) ($taskProgress['completed_tasks'] ?? 0) ?> selesai</span>
         </div>
         <div class="mini-progress green-progress" style="margin-top:8px;">
             <span style="width:<?= min(100, (float) ($taskProgress['completion_percentage'] ?? 0)) ?>%"></span>
@@ -89,59 +116,73 @@ page_heading(
 
     <article class="stat-card">
         <div class="stat-top">
-            <span class="stat-label">FILTERED DELTA TIM</span>
+            <span class="stat-label">EVENT VALID WEI V1</span>
             <span class="stat-icon violet">◈</span>
         </div>
-        <div class="stat-number"><?= number_format((float) $analytics['total_filtered_delta'], 2) ?></div>
-        <div class="stat-foot">Filtered delta aktivitas keseluruhan · WEI: <?= number_format((float) $analytics['wei_filtered_delta'], 2) ?></div>
+        <div class="stat-number"><?= (int) $analytics['wei_eligible_events'] ?><small> / <?= (int) $analytics['total_events'] ?></small></div>
         <div class="stat-foot">
-            <span class="pill purple">Skor Valid</span>
-            <span class="muted">Raw: <?= number_format((float) $analytics['total_raw_delta'], 2) ?></span>
+            <span class="pill purple">WEI V1 Resmi</span>
+            <span class="muted">Filtered: <?= number_format((float) $analytics['wei_filtered_delta'], 2) ?></span>
         </div>
     </article>
 
     <article class="stat-card">
         <div class="stat-top">
-            <span class="stat-label">EVENT VALID / TOTAL KESELURUHAN</span>
+            <span class="stat-label">EVENT DIEVALUASI V2</span>
             <span class="stat-icon orange">⌁</span>
         </div>
-        <div class="stat-number"><?= (int) $analytics['total_valid_events'] ?><small> / <?= (int) $analytics['total_events'] ?></small></div>
+        <div class="stat-number"><?= (int) ($shadowV2['evaluated_count'] ?? 0) ?><small> / <?= (int) ($shadowV2['total_events'] ?? 0) ?></small></div>
         <div class="stat-foot">
-            <span class="pill orange-pill"><?= (int) $analytics['total_pending_events'] ?> pending · <?= (int) $analytics['total_rejected_events'] ?> ditolak</span>
-            <span class="muted"><?= (int) $analytics['wei_eligible_events'] ?> event memenuhi syarat WEI</span>
-            <span class="muted">telemetry</span>
+            <span class="pill orange-pill"><?= (int) ($shadowV2['v2_valid_count'] ?? 0) ?> V2 valid</span>
+            <span class="muted"><?= (int) ($shadowV2['v2_consolidated_count'] ?? 0) ?> digabung</span>
         </div>
     </article>
 </div>
 
-<!-- RINCIAN STATUS TUGAS DARI fn_task_progress -->
-<div class="stats-grid four-stats" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:12px; margin-bottom:24px;">
-    <article class="stat-card" style="padding:14px 18px;">
-        <span class="stat-label" style="font-size:11px;">BELUM DIKERJAKAN (TODO)</span>
-        <div class="stat-number" style="font-size:22px; color:#64748b;"><?= (int) ($taskProgress['todo_tasks'] ?? 0) ?> <small style="font-size:12px;">tugas</small></div>
-    </article>
-    <article class="stat-card" style="padding:14px 18px;">
-        <span class="stat-label" style="font-size:11px;">SEDANG DIKERJAKAN</span>
-        <div class="stat-number" style="font-size:22px; color:#3b82f6;"><?= (int) ($taskProgress['in_progress_tasks'] ?? 0) ?> <small style="font-size:12px;">tugas</small></div>
-    </article>
-    <article class="stat-card" style="padding:14px 18px;">
-        <span class="stat-label" style="font-size:11px;">DALAM REVIEW</span>
-        <div class="stat-number" style="font-size:22px; color:#8b5cf6;"><?= (int) ($taskProgress['review_tasks'] ?? 0) ?> <small style="font-size:12px;">tugas</small></div>
-    </article>
-    <article class="stat-card" style="padding:14px 18px;">
-        <span class="stat-label" style="font-size:11px;">SELESAI (DONE)</span>
-        <div class="stat-number" style="font-size:22px; color:#10b981;"><?= (int) ($taskProgress['completed_tasks'] ?? 0) ?> <small style="font-size:12px;">tugas</small></div>
-    </article>
-</div>
-
-<!-- TABEL KONTRIBUSI ANGGOTA DARI v_team_contribution_summary & fn_group_wei_summary -->
-<section class="panel" style="margin-bottom:24px;">
+<!-- ANGGOTA TIM -->
+<section class="panel team-detail-section" id="anggota-tim">
     <div class="panel-heading">
         <div>
-            <div class="panel-title">Tabel Kontribusi & Weighted Effort Index (WEI) Anggota</div>
-            <div class="panel-sub">Perhitungan WEI resmi dihasilkan langsung oleh fungsi database PostgreSQL <code>fn_group_wei_summary()</code>.</div>
+            <div class="panel-title">Anggota Tim</div>
+            <div class="panel-sub">Daftar anggota terdaftar, peran dalam kelompok, dan identitas akademik sesuai hak akses.</div>
         </div>
         <span class="counter"><?= count($analytics['members']) ?> anggota</span>
+    </div>
+    <?php if (empty($analytics['members'])): ?>
+        <div class="empty-state">
+            <b>Belum ada anggota terdaftar</b>
+            <p>Undang anggota tim dengan membagikan kode undangan kelompok.</p>
+        </div>
+    <?php else: ?>
+        <div class="team-detail-roster">
+            <?php foreach ($analytics['members'] as $m): ?>
+                <?php $isPm = ($m['role_in_group'] ?? '') === 'ketua'; ?>
+                <div class="roster-chip <?= $isPm ? 'is-pm' : '' ?>">
+                    <span class="avatar" aria-hidden="true"><?= e(mb_strtoupper(mb_substr((string) ($m['student_name'] ?? '?'), 0, 1))) ?></span>
+                    <div class="roster-meta">
+                        <div class="roster-name">
+                            <strong><?= e($m['student_name']) ?></strong>
+                            <span class="member-role-tag <?= $isPm ? 'is-pm' : '' ?>"><?= $isPm ? 'Project Manager' : 'Anggota' ?></span>
+                        </div>
+                        <small class="muted"><?= !empty($m['nim_nip']) ? 'NIM: ' . e($m['nim_nip']) : 'Identitas terverifikasi' ?></small>
+                    </div>
+                </div>
+            <?php endforeach; ?>
+        </div>
+    <?php endif; ?>
+</section>
+
+<!-- TABEL KONTRIBUSI & WEI V1 -->
+<section class="panel team-detail-section" id="wei-v1">
+    <div class="panel-heading">
+        <div>
+            <div class="panel-title">Kontribusi &amp; Weighted Effort Index (WEI V1)</div>
+            <div class="panel-sub">WEI V1 adalah perhitungan kontribusi resmi kelompok yang menjadi dasar penilaian akademik aktif.</div>
+        </div>
+        <div class="team-detail-heading-badges">
+            <span class="status-pill success">WEI V1 — Perhitungan Resmi</span>
+            <span class="counter"><?= count($analytics['members']) ?> anggota</span>
+        </div>
     </div>
 
     <?php if (empty($analytics['members'])): ?>
@@ -151,70 +192,78 @@ page_heading(
         </div>
     <?php else: ?>
         <div class="table-wrap">
-            <table class="data-table">
+            <table class="data-table team-wei-table">
                 <thead>
                     <tr>
-                        <th>Nama Mahasiswa</th>
+                        <th class="sticky-col">Anggota</th>
                         <th>NIM</th>
                         <th>Jabatan</th>
-                        <th>Total Event</th>
-                        <th>Google Docs</th>
-                        <th>GitHub</th>
-                        <th>Raw Delta</th>
-                        <th>Filtered Delta Keseluruhan</th>
-                        <th>Filtered Delta WEI</th>
-                        <th>Aktivitas Valid</th>
-                        <th>Indikator WEI</th>
+                        <th>Google Docs &amp; GitHub</th>
+                        <th class="num-col">Raw Delta</th>
+                        <th class="num-col">Filtered (Total / WEI)</th>
+                        <th class="num-col">Aktivitas Valid</th>
+                        <th>Skor WEI V1</th>
                         <th>Status Aktivitas</th>
                         <th>Aktivitas Terakhir</th>
                     </tr>
                 </thead>
                 <tbody>
                     <?php foreach ($analytics['members'] as $m): ?>
+                        <?php $isPm = ($m['role_in_group'] ?? '') === 'ketua'; ?>
                         <tr>
-                            <td>
-                                <b><?= e($m['student_name']) ?></b>
-                                <?php if ($m['role_in_group'] === 'ketua'): ?>
-                                    <span class="pm-badge" style="display:inline-block; margin-left:6px; font-size:10px;">★ PM</span>
-                                <?php endif; ?>
+                            <td class="sticky-col">
+                                <div class="wei-member-cell">
+                                    <strong><?= e($m['student_name']) ?></strong>
+                                    <?php if ($isPm): ?>
+                                        <span class="group-pm-badge">★ PM</span>
+                                    <?php endif; ?>
+                                </div>
                             </td>
-                            <td><?= e($m['nim_nip'] ?: '—') ?></td>
-                            <td>
-                                <span class="status-badge <?= $m['role_in_group'] === 'ketua' ? 'good' : '' ?>">
-                                    <?= $m['role_in_group'] === 'ketua' ? 'Project Manager' : 'Anggota' ?>
+                            <td class="nowrap-cell"><?= e($m['nim_nip'] ?: '—') ?></td>
+                            <td class="nowrap-cell">
+                                <span class="status-badge <?= $isPm ? 'good' : '' ?>">
+                                    <?= $isPm ? 'Project Manager' : 'Anggota' ?>
                                 </span>
                             </td>
-                            <td><b><?= (int) $m['total_events'] ?></b></td>
-                            <td><?= (int) $m['gdocs_events'] ?></td>
-                            <td><?= (int) $m['github_events'] ?></td>
-                            <td><?= number_format((float) $m['total_raw_delta'], 2) ?></td>
-                            <td><b><?= number_format((float) $m['total_filtered_delta'], 2) ?></b></td>
-                            <td><b><?= number_format((float) $m['wei_filtered_delta'], 2) ?></b><br><small><?= (int) $m['wei_eligible_events'] ?> event memenuhi syarat</small></td>
                             <td>
+                                <div class="source-summary-pills">
+                                    <span class="pill blue-pill">Docs: <?= (int) $m['gdocs_events'] ?></span>
+                                    <span class="pill purple">Git: <?= (int) $m['github_events'] ?></span>
+                                    <span class="muted">Total: <?= (int) $m['total_events'] ?></span>
+                                </div>
+                            </td>
+                            <td class="num-col nowrap-cell"><?= number_format((float) $m['total_raw_delta'], 2) ?></td>
+                            <td class="num-col">
+                                <div class="delta-group">
+                                    <strong>WEI: <?= number_format((float) $m['wei_filtered_delta'], 2) ?></strong>
+                                    <small class="muted">Total: <?= number_format((float) $m['total_filtered_delta'], 2) ?> · <?= (int) $m['wei_eligible_events'] ?> event</small>
+                                </div>
+                            </td>
+                            <td class="num-col nowrap-cell">
                                 <?php if ($m['valid_events'] > 0): ?>
-                                    <span style="color:#10b981; font-weight:700;">✓ <?= (int) $m['valid_events'] ?></span>
+                                    <span class="status-pill success">✓ <?= (int) $m['valid_events'] ?></span>
                                 <?php else: ?>
-                                    <span style="color:#94a3b8;">0</span>
+                                    <span class="status-pill muted">0</span>
                                 <?php endif; ?>
                             </td>
-                            <td>
+                            <td class="nowrap-cell">
                                 <?php if ($analytics['has_sufficient_data']): ?>
-                                    <div style="display:flex; align-items:center; gap:8px;">
-                                        <div class="mini-progress" style="width:60px;">
+                                    <div class="wei-score-cell">
+                                        <div class="mini-progress">
                                             <span style="width:<?= min(100, (float) $m['wei_percentage']) ?>%"></span>
                                         </div>
-                                        <b><?= number_format((float) $m['wei_percentage'], 1) ?>%</b>
+                                        <strong class="wei-score-val"><?= number_format((float) $m['wei_percentage'], 1) ?>%</strong>
                                     </div>
                                 <?php else: ?>
-                                    <span class="muted" style="font-size:11px;">Belum cukup data</span>
+                                    <span class="muted">Belum cukup data</span>
                                 <?php endif; ?>
                             </td>
                             <td>
-                                <span class="status-badge <?= e($m['status_class']) ?>" style="font-size:10px;" title="<?= e($m['status_label']) ?>">
+                                <span class="status-badge <?= e($m['status_class']) ?>" title="<?= e($m['status_label']) ?>">
                                     <?= e($m['status_label']) ?>
                                 </span>
                             </td>
-                            <td>
+                            <td class="nowrap-cell">
                                 <small class="muted">
                                     <?= !empty($m['last_activity_at']) ? e(fs_format_utc_to_jakarta((string) $m['last_activity_at'], 'd M Y H:i')) . ' WIB' : '—' ?>
                                 </small>
@@ -224,20 +273,39 @@ page_heading(
                 </tbody>
             </table>
         </div>
-        <div style="margin-top:14px; padding:12px 16px; background:#f8fafc; border-radius:8px; border:1px solid #e2e8f0; font-size:11px; color:#475569; line-height:1.5;">
-            💡 <b>Catatan Integritas WEI:</b> Anggota yang belum mempunyai aktivitas valid tetap ditampilkan dengan status <i>Belum memiliki aktivitas tervalidasi</i>. WEI merupakan indikator distribusi aktivitas kolaboratif pada tugas terbobot kelompok, bukan penilaian mutlak atas usaha, durasi, maupun kualitas pengerjaan.
+        <div class="wei-integrity-note">
+            💡 <b>Catatan Integritas WEI V1:</b> Anggota yang belum mempunyai aktivitas valid tetap ditampilkan dengan status <i>Belum memiliki aktivitas tervalidasi</i>. WEI V1 merupakan indikator resmi distribusi aktivitas kolaboratif pada tugas terbobot kelompok, bukan penilaian mutlak atas usaha, durasi, maupun kualitas pengerjaan.
         </div>
     <?php endif; ?>
 </section>
 
-<!-- RINGKASAN TUGAS KELOMPOK DARI v_task_activity_summary -->
-<section class="panel">
+<!-- AKTIVITAS & TUGAS WBS KELOMPOK -->
+<section class="panel team-detail-section" id="aktivitas-wbs">
     <div class="panel-heading">
         <div>
-            <div class="panel-title">Ringkasan Aktivitas Tugas WBS Kelompok</div>
-            <div class="panel-sub">Data aktivitas telemetri dan status sinkronisasi diambil dari <code>v_task_activity_summary</code>.</div>
+            <div class="panel-title">Aktivitas &amp; Tugas WBS Kelompok</div>
+            <div class="panel-sub">Ringkasan progres tugas WBS, tautan dokumen atau repositori, dan aktivitas kontribusi yang tercatat pada setiap tugas.</div>
         </div>
         <span class="counter"><?= count($tasks) ?> tugas</span>
+    </div>
+
+    <div class="stats-grid four-stats wbs-status-strip">
+        <article class="stat-card wbs-mini-card">
+            <span class="stat-label">BELUM DIKERJAKAN (TODO)</span>
+            <div class="stat-number" style="color:#64748b;"><?= (int) ($taskProgress['todo_tasks'] ?? 0) ?> <small>tugas</small></div>
+        </article>
+        <article class="stat-card wbs-mini-card">
+            <span class="stat-label">SEDANG DIKERJAKAN</span>
+            <div class="stat-number" style="color:#3b82f6;"><?= (int) ($taskProgress['in_progress_tasks'] ?? 0) ?> <small>tugas</small></div>
+        </article>
+        <article class="stat-card wbs-mini-card">
+            <span class="stat-label">DALAM REVIEW</span>
+            <div class="stat-number" style="color:#8b5cf6;"><?= (int) ($taskProgress['review_tasks'] ?? 0) ?> <small>tugas</small></div>
+        </article>
+        <article class="stat-card wbs-mini-card">
+            <span class="stat-label">SELESAI (DONE)</span>
+            <div class="stat-number" style="color:#10b981;"><?= (int) ($taskProgress['completed_tasks'] ?? 0) ?> <small>tugas</small></div>
+        </article>
     </div>
 
     <?php if (empty($tasks)): ?>
@@ -248,57 +316,60 @@ page_heading(
         </div>
     <?php else: ?>
         <div class="table-wrap">
-            <table class="data-table">
+            <table class="data-table team-wbs-table">
                 <thead>
                     <tr>
-                        <th>Judul Tugas</th>
-                        <th>Tipe</th>
-                        <th>Bobot</th>
+                        <th class="sticky-col">Judul Tugas</th>
+                        <th>Jenis</th>
+                        <th class="num-col">Bobot</th>
                         <th>Status</th>
-                        <th>Minggu Target</th>
-                        <th>Total Event</th>
+                        <th class="nowrap-cell">Target Minggu</th>
+                        <th class="num-col">Total Event</th>
                         <th>Docs / Git</th>
-                        <th>Valid</th>
-                        <th>Raw / Filtered</th>
-                        <th>Anggota Teridentifikasi</th>
+                        <th class="num-col">Valid</th>
+                        <th class="num-col">Raw / Filtered Delta</th>
+                        <th class="num-col">Kontributor</th>
                         <th>Aksi</th>
                     </tr>
                 </thead>
                 <tbody>
                     <?php foreach ($tasks as $t): ?>
                         <tr>
-                            <td>
-                                <b><?= e($t['task_title']) ?></b>
+                            <td class="sticky-col wbs-title-cell">
+                                <strong><?= e($t['task_title']) ?></strong>
                                 <?php if (!empty($t['resource_title'])): ?>
-                                    <small class="table-secondary" title="<?= e($t['resource_url']) ?>">
+                                    <small class="wbs-resource-text" title="<?= e((string) ($t['resource_url'] ?? $t['resource_title'])) ?>">
                                         Resource: <?= e($t['resource_title']) ?>
                                     </small>
                                 <?php endif; ?>
                             </td>
-                            <td>
-                                <span class="pill <?= $t['task_type'] === 'gdocs' ? 'blue-pill' : ($t['task_type'] === 'github' ? 'purple' : '') ?>" style="font-size:10px;">
+                            <td class="nowrap-cell">
+                                <span class="pill <?= $t['task_type'] === 'gdocs' ? 'blue-pill' : ($t['task_type'] === 'github' ? 'purple' : '') ?>">
                                     <?= e(strtoupper((string) $t['task_type'])) ?>
                                 </span>
                             </td>
-                            <td><b><?= (int) $t['weight'] ?>×</b></td>
-                            <td>
+                            <td class="num-col nowrap-cell"><strong><?= (int) $t['weight'] ?>×</strong></td>
+                            <td class="nowrap-cell">
                                 <span class="status-badge <?= $t['task_status'] === 'done' ? 'good' : ($t['task_status'] === 'in_progress' ? 'waiting' : '') ?>">
                                     <?= e(ui_task_status((string) $t['task_status'])) ?>
                                 </span>
                             </td>
-                            <td>Mg-<?= (int) $t['target_week'] ?></td>
-                            <td><b><?= (int) $t['total_events'] ?></b></td>
-                            <td>
-                                <small>Docs: <?= (int) $t['gdocs_events'] ?> | Git: <?= (int) $t['github_events'] ?></small>
+                            <td class="nowrap-cell">Minggu <?= (int) $t['target_week'] ?></td>
+                            <td class="num-col nowrap-cell"><strong><?= (int) $t['total_events'] ?></strong></td>
+                            <td class="nowrap-cell">
+                                <div class="source-summary-pills">
+                                    <span class="pill blue-pill">Docs: <?= (int) $t['gdocs_events'] ?></span>
+                                    <span class="pill purple">Git: <?= (int) $t['github_events'] ?></span>
+                                </div>
                             </td>
-                            <td>
-                                <span style="color:#10b981; font-weight:700;">✓ <?= (int) $t['valid_events'] ?></span>
+                            <td class="num-col nowrap-cell">
+                                <span class="status-pill <?= (int) $t['valid_events'] > 0 ? 'success' : 'muted' ?>">✓ <?= (int) $t['valid_events'] ?></span>
                             </td>
-                            <td>
-                                <?= number_format((float) $t['total_raw_delta'], 1) ?> / <b><?= number_format((float) $t['total_filtered_delta'], 1) ?></b>
+                            <td class="num-col nowrap-cell">
+                                <?= number_format((float) $t['total_raw_delta'], 1) ?> / <strong><?= number_format((float) $t['total_filtered_delta'], 1) ?></strong>
                             </td>
-                            <td><?= (int) $t['identified_members'] ?> orang</td>
-                            <td>
+                            <td class="num-col nowrap-cell"><?= (int) $t['identified_members'] ?> orang</td>
+                            <td class="nowrap-cell">
                                 <a class="btn secondary small" href="task_detail.php?id=<?= urlencode((string) $t['task_id']) ?>">
                                     Detail Tugas →
                                 </a>
@@ -312,7 +383,6 @@ page_heading(
 </section>
 
 <?php
-$shadowV2 = fs_get_shadow_v2_dataset($user, require_db(), $teamId);
 echo fs_render_shadow_v2_panel($shadowV2, [
     'show_comparison' => true,
     'show_detail' => true,

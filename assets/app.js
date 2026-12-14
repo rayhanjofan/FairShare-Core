@@ -1069,4 +1069,15 @@ function toast(message) {
   } else if (hash === "#join-group" || modalParam === "join") {
     openModalById("joinGroupModal");
   }
+
+  // Team detail section anchor navigation active state
+  const detailNavTabs = Array.from(document.querySelectorAll(".team-detail-nav .monitoring-tab"));
+  if (detailNavTabs.length > 0) {
+    detailNavTabs.forEach((tab) => {
+      tab.addEventListener("click", () => {
+        detailNavTabs.forEach((t) => t.classList.remove("active"));
+        tab.classList.add("active");
+      });
+    });
+  }
 })();
