@@ -288,17 +288,69 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $groups = visible_groups($user);
 $myClasses = visible_classes($user);
 
+// Hitung kelas yang sudah memiliki kelompok oleh mahasiswa (aturan 1 kelompok per kelas)
+$joinedClassIds = [];
+foreach ($groups as $grp) {
+    $pid = strtolower(trim((string) ($grp['parent_group_id'] ?? '')));
+    if ($pid !== '') {
+        $joinedClassIds[$pid] = true;
+    }
+}
+$joinableClasses = array_values(array_filter(
+    $myClasses,
+    static fn(array $c): bool => !isset($joinedClassIds[strtolower((string) ($c['id'] ?? ''))])
+));
+
+$canStudentAct = !$teacher && count($joinableClasses) > 0;
+$disabledReason = '';
+if (!$teacher) {
+    if (count($myClasses) === 0) {
+        $disabledReason = 'Gabung ke kelas terlebih dahulu di menu Kelas Saya.';
+    } elseif (count($joinableClasses) === 0) {
+        $disabledReason = 'Kamu sudah tergabung dalam kelompok di seluruh kelasmu.';
+    }
+}
+
 layout_start($teacher ? 'Seluruh Kelompok' : 'Kelompok Saya', 'teams');
 
-$headingAction = (!$teacher
-    ? '<a class="btn primary" href="#create-group">＋ Buat kelompok</a>'
-    : '<a class="btn secondary" href="classroom.php">Monitor kelas ↗</a>'
-);
+if (!$teacher) {
+    $headingAction = '<div class="team-action-wrap" data-team-action-root>'
+        . '<button class="btn primary team-action-trigger" type="button" data-team-action-toggle aria-haspopup="menu" aria-expanded="false" aria-controls="teamActionMenu" id="teamActionBtn">'
+        . '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>'
+        . '<span>Kelompok</span>'
+        . '<svg class="team-action-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>'
+        . '</button>'
+        . '<div class="team-action-menu" id="teamActionMenu" data-team-action-menu role="menu" aria-label="Menu Aksi Kelompok" hidden>';
+
+    if ($canStudentAct) {
+        $headingAction .= '<button type="button" class="team-action-item" role="menuitem" data-team-modal-open="joinGroupModal">'
+            . '<div class="team-action-icon mint" aria-hidden="true">🔑</div>'
+            . '<div class="team-action-text"><strong>Gabung Kelompok</strong><span>Masukkan kode undangan kelompok.</span></div>'
+            . '</button>'
+            . '<button type="button" class="team-action-item" role="menuitem" data-team-modal-open="createGroupModal">'
+            . '<div class="team-action-icon purple" aria-hidden="true">＋</div>'
+            . '<div class="team-action-text"><strong>Buat Kelompok</strong><span>Bentuk kelompok baru dalam kelas.</span></div>'
+            . '</button>';
+    } else {
+        $headingAction .= '<button type="button" class="team-action-item is-disabled" role="menuitem" aria-disabled="true" disabled>'
+            . '<div class="team-action-icon muted" aria-hidden="true">🔒</div>'
+            . '<div class="team-action-text"><strong>Gabung Kelompok</strong><span>' . e($disabledReason) . '</span></div>'
+            . '</button>'
+            . '<button type="button" class="team-action-item is-disabled" role="menuitem" aria-disabled="true" disabled>'
+            . '<div class="team-action-icon muted" aria-hidden="true">🔒</div>'
+            . '<div class="team-action-text"><strong>Buat Kelompok</strong><span>' . e($disabledReason) . '</span></div>'
+            . '</button>';
+    }
+
+    $headingAction .= '</div></div>';
+} else {
+    $headingAction = '<a class="btn secondary" href="classroom.php">Monitor kelas ↗</a>';
+}
 
 page_heading(
     $teacher ? 'MONITORING AKADEMIK' : 'WORKSPACE / KELOMPOK SAYA',
     $teacher ? 'Seluruh Kelompok' : 'Kelompok Saya',
-    $teacher ? 'Pantau kelompok mahasiswa dan Project Manager yang berada dalam kelas pengajaranmu.' : 'Kelola kelompok kolaborasi, undang anggota kelas, dan pantau pembagian tugas.',
+    $teacher ? 'Pantau kelompok mahasiswa dan Project Manager yang berada dalam kelas pengajaranmu.' : 'Kelola kelompok kolaborasi, lihat daftar anggota, dan pantau progres WBS tim.',
     $headingAction
 );
 
@@ -316,7 +368,7 @@ if ($error) {
     <article class="stat-card">
         <div class="stat-label">TOTAL ANGGOTA</div>
         <div class="stat-number"><?= array_sum(array_map(fn($g) => count($g['members'] ?? []), $groups)) ?></div>
-        <div class="stat-foot">Keanggotaan terverifikasi di Supabase</div>
+        <div class="stat-foot">Keanggotaan terverifikasi</div>
     </article>
     <article class="stat-card stat-card--access">
         <div class="stat-label">PERAN AKSES</div>
@@ -325,7 +377,7 @@ if ($error) {
     </article>
 </div>
 
-<div class="team-layout">
+<div class="team-layout team-layout--single">
     <section class="panel teams-list-panel">
         <div class="panel-heading">
             <div>
@@ -336,151 +388,216 @@ if ($error) {
         </div>
 
         <?php if (!$groups): ?>
-            <div class="empty-state">
-                <span class="empty-illustration">♧</span>
-                <b>Belum ada kelompok</b>
+            <div class="empty-state team-empty-state">
+                <span class="empty-illustration" aria-hidden="true">👥</span>
+                <b><?= $teacher ? 'Belum ada kelompok di kelasmu' : 'Kamu belum tergabung ke kelompok' ?></b>
                 <p>
                     <?= $teacher
-                        ? 'Kelompok yang dibentuk mahasiswa di kelasmu akan muncul di sini.'
-                        : 'Buat kelompok baru di kelas yang kamu ikuti atau gabung menggunakan kode undangan kelompok dari teman.'
+                        ? 'Kelompok yang dibentuk di kelas pengajaranmu akan muncul di sini. Kamu juga dapat membentuk kelompok melalui halaman Detail Kelas.'
+                        : ($canStudentAct
+                            ? 'Klik dropdown "Kelompok" di kanan atas untuk bergabung menggunakan kode undangan atau membuat kelompok baru.'
+                            : e($disabledReason))
                     ?>
                 </p>
+                <div class="team-empty-actions">
+                    <?php if ($teacher): ?>
+                        <a class="btn primary" href="classes.php">Buka Kelas Saya →</a>
+                    <?php elseif ($canStudentAct): ?>
+                        <button class="btn secondary" type="button" data-team-modal-open="joinGroupModal">Gabung Kelompok</button>
+                        <button class="btn primary" type="button" data-team-modal-open="createGroupModal">＋ Buat Kelompok</button>
+                    <?php else: ?>
+                        <a class="btn primary" href="classes.php">Buka Kelas Saya →</a>
+                    <?php endif; ?>
+                </div>
             </div>
         <?php else: ?>
+            <div class="team-cards-grid">
             <?php foreach ($groups as $g): ?>
                 <?php
                     $members = $g['members'] ?? [];
                     $code = group_invite_code($g);
                     $pm = $g['project_manager'] ?? null;
+                    $isPm = $pm && strtolower((string) ($pm['user_id'] ?? '')) === strtolower((string) $user['id']);
                     $className = $g['parent_class_name'] ?: ($g['course'] ?: 'Kelas Perkuliahan');
+                    $semesterLabel = fs_format_semester_label($g['semester'] ?? null);
+                    $academicYear = trim((string) ($g['academic_year'] ?? ''));
+                    $canSeeCode = $teacher || in_array(strtolower((string) $user['id']), array_map('strtolower', $g['member_ids'] ?? []), true);
                 ?>
                 <article class="group-card">
                     <div class="group-card-head">
-                        <div class="group-symbol">✦</div>
+                        <div class="group-symbol" aria-hidden="true">✦</div>
                         <div class="group-main">
-                            <h3><?= e($g['name']) ?></h3>
-                            <p>
-                                <b><?= e($className) ?></b> · Dibuat <?= e(format_date($g['created_at'] ?? '')) ?>
+                            <div class="group-title-row">
+                                <h3><?= e($g['name']) ?></h3>
+                                <div class="group-status-badges">
+                                    <span class="status-badge good">Aktif</span>
+                                    <?php if ($isPm): ?>
+                                        <span class="pill purple">PM</span>
+                                    <?php elseif (!$teacher): ?>
+                                        <span class="pill blue-pill">Anggota</span>
+                                    <?php endif; ?>
+                                </div>
+                            </div>
+                            <p class="group-class-meta">
+                                <b><?= e($className) ?></b> · <?= e($semesterLabel) ?><?= $academicYear !== '' ? ' (' . e($academicYear) . ')' : '' ?>
                             </p>
-                        </div>
-                        <div style="display:flex; align-items:center; gap:8px;">
-                            <button
-                                class="btn secondary small"
-                                type="button"
-                                data-copy="<?= e($code) ?>"
-                                data-copy-message="Kode kelompok <?= e($code) ?> disalin!"
-                                title="Salin kode kelompok">
-                                ⧉ <?= e($code) ?>
-                            </button>
                         </div>
                     </div>
 
-                    <div class="group-pm-info">
-                        <span class="group-pm-label">
-                            ★ Project Manager: <b><?= e($pm ? $pm['name'] : 'Belum ditetapkan') ?></b>
-                        </span>
-                        <?php if ($pm && strtolower((string) $pm['user_id']) === strtolower((string) $user['id'])): ?>
-                            <span class="status-badge good">Kamu adalah PM</span>
+                    <div class="group-info-strip">
+                        <div class="group-pm-block">
+                            <span class="group-pm-badge">★ Project Manager</span>
+                            <b><?= e($pm ? $pm['name'] : 'Belum ditetapkan') ?></b>
+                            <?php if ($pm && !empty($pm['nim_nip']) && $canSeeCode): ?>
+                                <small class="team-nim">(NIM: <?= e($pm['nim_nip']) ?>)</small>
+                            <?php endif; ?>
+                        </div>
+                        <?php if ($canSeeCode): ?>
+                            <div class="group-invite-inline">
+                                <span class="group-invite-label">Kode:</span>
+                                <code class="group-invite-val"><?= e($code) ?></code>
+                                <button
+                                    class="btn secondary small"
+                                    type="button"
+                                    data-copy="<?= e($code) ?>"
+                                    data-copy-message="Kode berhasil disalin"
+                                    aria-label="Salin kode undangan <?= e($code) ?>"
+                                    title="Salin kode undangan">
+                                    ⧉ Salin
+                                </button>
+                            </div>
                         <?php endif; ?>
                     </div>
 
-                    <div class="group-meta">
-                        <span>♧ <b><?= count($members) ?></b> anggota</span>
-                        <span>⌁ Kode Undangan: <b><?= e($code) ?></b></span>
-                    </div>
-
-                    <div class="member-stack">
-                        <?php foreach (array_slice($members, 0, 8) as $m): ?>
-                            <span class="avatar" title="<?= e($m['name'] ?? 'Anggota') ?> (<?= $m['role_in_group'] === 'ketua' ? 'Project Manager' : 'Anggota' ?>)">
-                                <?= e(mb_strtoupper(mb_substr($m['name'] ?? '?', 0, 1))) ?>
-                            </span>
-                        <?php endforeach; ?>
+                    <div class="group-members-section">
+                        <div class="group-members-head">
+                            <span>ANGGOTA KELOMPOK</span>
+                            <b><?= count($members) ?> anggota</b>
+                        </div>
+                        <?php if (!$members): ?>
+                            <p class="muted" style="font-size:12px; margin:4px 0 0;">Belum ada anggota terdaftar.</p>
+                        <?php else: ?>
+                            <div class="group-member-list">
+                                <?php foreach ($members as $m): ?>
+                                    <?php $mIsPm = ($m['role_in_group'] ?? '') === 'ketua'; ?>
+                                    <span class="member-chip <?= $mIsPm ? 'chip-pm' : '' ?>">
+                                        <span class="avatar"><?= e(mb_strtoupper(mb_substr($m['name'] ?? '?', 0, 1))) ?></span>
+                                        <span class="chip-label">
+                                            <?= e($m['name'] ?? 'Anggota') ?>
+                                            <span class="member-role-tag <?= $mIsPm ? 'is-pm' : '' ?>"><?= $mIsPm ? 'PM' : 'Anggota' ?></span>
+                                        </span>
+                                    </span>
+                                <?php endforeach; ?>
+                            </div>
+                        <?php endif; ?>
                     </div>
 
                     <div class="group-card-foot">
-                        <?php if (!empty($g['parent_group_id'])): ?>
-                            <a class="text-link" href="class_detail.php?id=<?= urlencode((string) $g['parent_group_id']) ?>">
-                                Buka Kelas →
-                            </a>
-                        <?php endif; ?>
-                        <div style="display:flex; gap:8px;">
+                        <div class="group-foot-links">
+                            <?php if (!empty($g['parent_group_id'])): ?>
+                                <a class="text-link" href="class_detail.php?id=<?= urlencode((string) $g['parent_group_id']) ?>">
+                                    Detail Kelas →
+                                </a>
+                                <?php if ($teacher || $isPm): ?>
+                                    <a class="text-link" href="class_detail.php?id=<?= urlencode((string) $g['parent_group_id']) ?>#teams">
+                                        Kelola Anggota ↗
+                                    </a>
+                                <?php endif; ?>
+                            <?php endif; ?>
+                        </div>
+                        <div class="group-foot-actions">
                             <a class="btn secondary small" href="team_detail.php?id=<?= urlencode($g['id']) ?>">
-                                Analitik Tim ↗
+                                Detail Kelompok ↗
                             </a>
                             <a class="btn primary small" href="tasks.php?group=<?= urlencode($g['id']) ?>">
-                                Kelola Tugas WBS →
+                                Tugas WBS →
                             </a>
                         </div>
                     </div>
                 </article>
             <?php endforeach; ?>
+            </div>
         <?php endif; ?>
     </section>
+</div>
 
-    <?php if (!$teacher): ?>
-        <aside class="panel side-form" id="create-group">
-            <div class="panel-title">Buat Kelompok Baru</div>
-            <p class="panel-sub">Bentuk kelompok kolaborasi baru di salah satu kelas yang kamu ikuti.</p>
-            <form method="post">
-                <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
-                <input type="hidden" name="action" value="create">
-
-                <label for="create-group-class" id="create-group-class-label">Pilih Kelas Perkuliahan <span class="text-danger">*</span></label>
-                <?php $preselectedClassId = trim((string) ($_GET['class_id'] ?? '')); ?>
-                <div class="fs-select" data-fs-select>
-                    <select id="create-group-class" name="class_id" class="fs-select-native" required>
-                        <option value="">-- Pilih Kelas --</option>
-                        <?php foreach ($myClasses as $mc): ?>
-                            <option value="<?= e($mc['id']) ?>" <?= ($preselectedClassId === (string) $mc['id'] || count($myClasses) === 1) ? 'selected' : '' ?>>
-                                <?= e($mc['name']) ?>
-                            </option>
-                        <?php endforeach; ?>
-                    </select>
+<?php if (!$teacher): ?>
+    <!-- MODAL GABUNG KELOMPOK -->
+    <div class="modal-overlay" id="joinGroupModal" hidden>
+        <div class="modal-box">
+            <div class="modal-head">
+                <div>
+                    <h3>Gabung Kelompok</h3>
+                    <small>Masukkan kode undangan kelompok dari teman sekelasmu.</small>
                 </div>
-
-                <label for="create-group-name">Nama Kelompok <span class="text-danger">*</span></label>
-                <input id="create-group-name" name="name" required maxlength="150" placeholder="Contoh: Kelompok 01 - Smart App">
-
-                <label for="create-group-desc">Deskripsi Proyek (Opsional)</label>
-                <textarea
-                    id="create-group-desc"
-                    name="description"
-                    rows="3"
-                    placeholder="Topik atau gambaran proyek kelompok..."></textarea>
-
-                <small class="muted" style="display:block; margin:6px 0 14px;">
-                    Kamu otomatis menjadi anggota dan Project Manager (ketua) kelompok ini.
-                </small>
-
-                <button class="btn primary full-width">＋ Buat Kelompok</button>
-            </form>
-
-            <div class="form-separator"></div>
-
-            <div class="panel-title" id="join-group">Gabung Kelompok</div>
-            <p class="panel-sub">Masukkan kode undangan kelompok dari teman sekelasmu.</p>
+                <button class="modal-close" type="button" data-modal-close="joinGroupModal" aria-label="Tutup">✕</button>
+            </div>
             <form method="post">
                 <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
                 <input type="hidden" name="action" value="join">
-                <label>Kode Undangan Kelompok</label>
-                <input name="code" required maxlength="25" style="text-transform:uppercase; font-weight:700;" placeholder="Contoh: TIM-A8K29X">
-                <small class="muted" style="display:block; margin:6px 0 14px;">
-                    Pastikan kamu sudah bergabung ke kelas yang sama sebelum memasukkan kode kelompok.
-                </small>
-                <button class="btn secondary full-width">Gabung Kelompok →</button>
+                <div class="modal-body">
+                    <div class="form-group">
+                        <label for="joinGroupCode">Kode Undangan Kelompok <span class="text-danger">*</span></label>
+                        <input id="joinGroupCode" name="code" required maxlength="25" style="text-transform:uppercase; font-weight:700; letter-spacing:0.05em;" placeholder="Contoh: TIM-A8K29X">
+                        <small class="muted" style="display:block; margin-top:6px;">
+                            Pastikan kamu sudah bergabung ke kelas yang sama. Satu mahasiswa maksimal satu kelompok per kelas.
+                        </small>
+                    </div>
+                </div>
+                <div class="modal-foot">
+                    <button class="btn secondary" type="button" data-modal-close="joinGroupModal">Batal</button>
+                    <button class="btn primary" type="submit">Gabung Kelompok →</button>
+                </div>
             </form>
-        </aside>
-    <?php else: ?>
-        <aside class="panel side-form">
-            <div class="panel-title">Portal Dosen Pengampu</div>
-            <p class="panel-sub">Kelompok di halaman ini dibatasi khusus pada kelas-kelas yang kamu kelola.</p>
-            <a class="btn primary full-width" href="classes.php">Kelola Kelas Saya →</a>
-            <div class="form-separator"></div>
-            <div class="panel-title">Integritas Keanggotaan</div>
-            <p class="panel-sub">Setiap kelompok hanya memiliki satu Project Manager aktif. Mahasiswa dibatasi maksimal satu kelompok per kelas.</p>
-            <a class="btn secondary full-width" href="classroom.php">Buka Monitoring Kelas →</a>
-        </aside>
-    <?php endif; ?>
-</div>
+        </div>
+    </div>
+
+    <!-- MODAL BUAT KELOMPOK BARU -->
+    <div class="modal-overlay" id="createGroupModal" hidden>
+        <div class="modal-box">
+            <div class="modal-head">
+                <div>
+                    <h3>Buat Kelompok Baru</h3>
+                    <small>Bentuk kelompok baru dalam kelas yang kamu ikuti.</small>
+                </div>
+                <button class="modal-close" type="button" data-modal-close="createGroupModal" aria-label="Tutup">✕</button>
+            </div>
+            <form method="post">
+                <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+                <input type="hidden" name="action" value="create">
+                <div class="modal-body">
+                    <div class="form-group">
+                        <label for="create-group-class">Pilih Kelas Perkuliahan <span class="text-danger">*</span></label>
+                        <?php $preselectedClassId = trim((string) ($_GET['class_id'] ?? '')); ?>
+                        <select id="create-group-class" name="class_id" required>
+                            <option value="">-- Pilih Kelas --</option>
+                            <?php foreach ($myClasses as $mc): ?>
+                                <?php $alreadyInClass = isset($joinedClassIds[strtolower((string) ($mc['id'] ?? ''))]); ?>
+                                <option value="<?= e($mc['id']) ?>" <?= $alreadyInClass ? 'disabled' : '' ?> <?= (!$alreadyInClass && ($preselectedClassId === (string) $mc['id'] || count($joinableClasses) === 1)) ? 'selected' : '' ?>>
+                                    <?= e($mc['name']) ?><?= $alreadyInClass ? ' (Sudah memiliki kelompok)' : '' ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label for="create-group-name">Nama Kelompok <span class="text-danger">*</span></label>
+                        <input id="create-group-name" name="name" required maxlength="150" placeholder="Contoh: Kelompok 01 - Smart App">
+                    </div>
+                    <div class="form-group" style="margin-bottom:0;">
+                        <label for="create-group-desc">Deskripsi Proyek (Opsional)</label>
+                        <textarea id="create-group-desc" name="description" rows="3" placeholder="Topik atau gambaran proyek kelompok..."></textarea>
+                        <small class="muted" style="display:block; margin-top:6px;">
+                            Kamu otomatis menjadi anggota dan Project Manager (ketua) kelompok ini.
+                        </small>
+                    </div>
+                </div>
+                <div class="modal-foot">
+                    <button class="btn secondary" type="button" data-modal-close="createGroupModal">Batal</button>
+                    <button class="btn primary" type="submit" <?= !$canStudentAct ? 'disabled' : '' ?>>＋ Buat Kelompok</button>
+                </div>
+            </form>
+        </div>
+    </div>
+<?php endif; ?>
 
 <?php layout_end(); ?>

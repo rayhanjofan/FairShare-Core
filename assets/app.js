@@ -52,9 +52,9 @@ document.addEventListener("DOMContentLoaded", () => {
     b.addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText(b.dataset.copy);
-        toast("ID kelompok disalin");
+        toast(b.dataset.copyMessage || "Kode berhasil disalin");
       } catch {
-        toast("ID kelompok: " + b.dataset.copy);
+        toast("Kode: " + b.dataset.copy);
       }
     }),
   );
@@ -912,4 +912,113 @@ function toast(message) {
       deleteInput?.focus();
     });
   });
+})();
+
+
+// ==========================================
+// TEAMS PAGE: SINGLE "KELOMPOK" DROPDOWN & MODALS
+// ==========================================
+(() => {
+  const root = document.querySelector("[data-team-action-root]");
+  if (!root && !document.getElementById("joinGroupModal") && !document.getElementById("createGroupModal")) return;
+
+  const trigger = root ? root.querySelector("[data-team-action-toggle]") : null;
+  const menu = root ? root.querySelector("[data-team-action-menu]") : null;
+
+  const closeMenu = (focusTrigger = false) => {
+    if (!menu || !trigger) return;
+    menu.hidden = true;
+    trigger.setAttribute("aria-expanded", "false");
+    trigger.classList.remove("is-open");
+    if (focusTrigger) trigger.focus();
+  };
+
+  if (trigger && menu) {
+    trigger.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const willOpen = menu.hidden;
+      menu.hidden = !willOpen;
+      trigger.setAttribute("aria-expanded", willOpen ? "true" : "false");
+      trigger.classList.toggle("is-open", willOpen);
+      if (willOpen) {
+        const firstEnabled = menu.querySelector(".team-action-item:not([disabled])");
+        if (firstEnabled) firstEnabled.focus();
+      }
+    });
+
+    menu.addEventListener("keydown", (e) => {
+      const items = Array.from(menu.querySelectorAll(".team-action-item"));
+      const idx = items.indexOf(document.activeElement);
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        items[(idx + 1) % items.length]?.focus();
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        items[(idx - 1 + items.length) % items.length]?.focus();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        closeMenu(true);
+      }
+    });
+
+    document.addEventListener("click", (e) => {
+      if (!root.contains(e.target) && !menu.hidden) {
+        closeMenu(false);
+      }
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !menu.hidden) {
+        closeMenu(true);
+      }
+    });
+  }
+
+  const openModalById = (id) => {
+    const modal = document.getElementById(id);
+    if (!modal) return;
+    closeMenu(false);
+    modal.hidden = false;
+    const firstInput = modal.querySelector("input:not([type='hidden']), select, textarea");
+    if (firstInput) setTimeout(() => firstInput.focus(), 50);
+  };
+
+  document.querySelectorAll("[data-team-modal-open]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const targetId = btn.getAttribute("data-team-modal-open");
+      if (targetId) openModalById(targetId);
+    });
+  });
+
+  document.querySelectorAll("[data-modal-close]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const targetId = btn.getAttribute("data-modal-close");
+      const modal = targetId ? document.getElementById(targetId) : null;
+      if (modal) modal.hidden = true;
+    });
+  });
+
+  document.querySelectorAll(".modal-overlay").forEach((overlay) => {
+    overlay.addEventListener("click", (e) => {
+      if (e.target === overlay) overlay.hidden = true;
+    });
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      document.querySelectorAll(".modal-overlay").forEach((overlay) => {
+        if (!overlay.hidden) overlay.hidden = true;
+      });
+    }
+  });
+
+  // Auto-open modal on #create-group / #join-group or ?modal=create / ?modal=join
+  const params = new URLSearchParams(window.location.search);
+  const modalParam = params.get("modal");
+  const hash = window.location.hash;
+  if (hash === "#create-group" || modalParam === "create") {
+    openModalById("createGroupModal");
+  } else if (hash === "#join-group" || modalParam === "join") {
+    openModalById("joinGroupModal");
+  }
 })();
