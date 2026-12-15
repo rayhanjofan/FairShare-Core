@@ -56,9 +56,9 @@ $check(
     && str_contains($classDetail, 'JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP')
 );
 $check(
-    'class_detail.php uses data-confirm-message instead of inline PHP string inside JS confirm()',
-    str_contains($classDetail, 'data-confirm-message="<?= e(')
-    && str_contains($classDetail, 'onsubmit="return confirm(this.getAttribute(\'data-confirm-message\'));"')
+    'class_detail.php uses data-remove-member-open modal and escaped data-confirm-message instead of inline JS confirm()',
+    str_contains($classDetail, 'data-remove-member-open')
+    && str_contains($classDetail, 'data-confirm-message="<?= e(')
     && !str_contains($classDetail, "confirm('Keluarkan <?= e(")
 );
 

@@ -269,6 +269,114 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                 }
             }
+        } elseif ($action === 'leave_team') {
+            if ($teacher) {
+                http_response_code(403);
+                throw new RuntimeException('Akun dosen tidak tergabung sebagai anggota kelompok.');
+            }
+            $targetTeamId = trim((string) ($_POST['team_id'] ?? ''));
+            if (!valid_uuid($targetTeamId)) {
+                throw new InvalidArgumentException('ID kelompok tidak valid.');
+            }
+
+            $pdo->beginTransaction();
+            $checkMember = $pdo->prepare("
+                SELECT gm.role_in_group, g.name AS team_name
+                FROM public.group_members gm
+                JOIN public.groups g ON g.id = gm.group_id
+                WHERE gm.group_id = CAST(:tid AS uuid)
+                  AND gm.user_id = CAST(:uid AS uuid)
+                  AND g.group_type = 'team'
+                LIMIT 1
+                FOR UPDATE
+            ");
+            $checkMember->execute(['tid' => $targetTeamId, 'uid' => (string) $user['id']]);
+            $membership = $checkMember->fetch(PDO::FETCH_ASSOC);
+
+            if (!$membership) {
+                $pdo->rollBack();
+                throw new RuntimeException('Kamu tidak terdaftar sebagai anggota kelompok tersebut.');
+            }
+            if (($membership['role_in_group'] ?? '') === 'ketua') {
+                $pdo->rollBack();
+                throw new RuntimeException('Kamu masih menjabat sebagai Project Manager (PM). Serahkan peran PM terlebih dahulu sebelum keluar dari kelompok.');
+            }
+
+            $del = $pdo->prepare("
+                DELETE FROM public.group_members
+                WHERE group_id = CAST(:tid AS uuid) AND user_id = CAST(:uid AS uuid)
+            ");
+            $del->execute(['tid' => $targetTeamId, 'uid' => (string) $user['id']]);
+            $pdo->commit();
+
+            $teamName = (string) ($membership['team_name'] ?? 'kelompok');
+            log_activity('Keluar dari kelompok', "Keluar dari {$teamName}", 'warning');
+            flash("Kamu telah keluar dari kelompok <b>" . e($teamName) . "</b>. Riwayat kontribusi sebelumnya tetap tersimpan.");
+            redirect('teams.php');
+        } elseif ($action === 'remove_team_member') {
+            $targetTeamId = trim((string) ($_POST['team_id'] ?? ''));
+            $memberUid = trim((string) ($_POST['user_id'] ?? ''));
+            if (!valid_uuid($targetTeamId) || !valid_uuid($memberUid)) {
+                throw new InvalidArgumentException('Parameter kelompok atau anggota tidak valid.');
+            }
+
+            $teamStmt = $pdo->prepare("
+                SELECT g.id::text AS id, g.name AS team_name, g.parent_group_id::text AS parent_group_id,
+                       p.created_by::text AS class_owner_id
+                FROM public.groups g
+                LEFT JOIN public.groups p ON p.id = g.parent_group_id
+                WHERE g.id = CAST(:tid AS uuid) AND g.group_type = 'team'
+                LIMIT 1
+            ");
+            $teamStmt->execute(['tid' => $targetTeamId]);
+            $targetTeam = $teamStmt->fetch(PDO::FETCH_ASSOC);
+            if (!$targetTeam) {
+                throw new RuntimeException('Kelompok tidak ditemukan.');
+            }
+
+            $isClassOwner = $teacher && strtolower((string) ($targetTeam['class_owner_id'] ?? '')) === strtolower((string) $user['id']);
+            $actorRoleStmt = $pdo->prepare("
+                SELECT role_in_group
+                FROM public.group_members
+                WHERE group_id = CAST(:tid AS uuid) AND user_id = CAST(:uid AS uuid)
+                LIMIT 1
+            ");
+            $actorRoleStmt->execute(['tid' => $targetTeamId, 'uid' => (string) $user['id']]);
+            $isActorPm = ((string) $actorRoleStmt->fetchColumn()) === 'ketua';
+
+            if (!$isClassOwner && !$isActorPm) {
+                http_response_code(403);
+                throw new RuntimeException('Hanya Project Manager kelompok atau Dosen pengampu kelas yang dapat mengeluarkan anggota.');
+            }
+
+            $targetStmt = $pdo->prepare("
+                SELECT gm.role_in_group, u.name
+                FROM public.group_members gm
+                JOIN public.users u ON u.id = gm.user_id
+                WHERE gm.group_id = CAST(:tid AS uuid) AND gm.user_id = CAST(:uid AS uuid)
+                LIMIT 1
+            ");
+            $targetStmt->execute(['tid' => $targetTeamId, 'uid' => $memberUid]);
+            $targetMember = $targetStmt->fetch(PDO::FETCH_ASSOC);
+
+            if (!$targetMember) {
+                throw new RuntimeException('Anggota tidak ditemukan dalam kelompok tersebut.');
+            }
+            if (($targetMember['role_in_group'] ?? '') === 'ketua') {
+                throw new RuntimeException('Tidak dapat mengeluarkan Project Manager aktif. Alihkan peran PM terlebih dahulu.');
+            }
+
+            $del = $pdo->prepare("
+                DELETE FROM public.group_members
+                WHERE group_id = CAST(:tid AS uuid) AND user_id = CAST(:uid AS uuid)
+            ");
+            $del->execute(['tid' => $targetTeamId, 'uid' => $memberUid]);
+
+            $memberName = (string) ($targetMember['name'] ?? 'Anggota');
+            $teamName = (string) ($targetTeam['team_name'] ?? 'kelompok');
+            log_activity('Anggota dikeluarkan', "{$memberName} dikeluarkan dari {$teamName}", 'warning');
+            flash("<b>" . e($memberName) . "</b> telah dikeluarkan dari kelompok <b>" . e($teamName) . "</b>. Riwayat kontribusi tetap tersimpan.");
+            redirect('teams.php');
         }
     } catch (PDOException $e) {
         error_log('FairShare teams SQLSTATE ' . $e->getCode() . ': ' . $e->getMessage());
@@ -354,6 +462,21 @@ if (!$teacher) {
 
 $canStudentAct = $canCreateGroup || $canJoinGroup;
 
+$teamIcon = static function (string $name, int $size = 15): string {
+    $attrs = 'viewBox="0 0 24 24" width="' . $size . '" height="' . $size . '" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"';
+    return match ($name) {
+        'copy' => '<svg ' . $attrs . '><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>',
+        'user-minus' => '<svg ' . $attrs . '><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="22" x2="16" y1="11" y2="11"/></svg>',
+        'log-out' => '<svg ' . $attrs . '><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>',
+        'users' => '<svg ' . $attrs . '><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
+        'star' => '<svg ' . $attrs . '><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>',
+        'lock' => '<svg ' . $attrs . '><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>',
+        'x' => '<svg ' . $attrs . '><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>',
+        'info' => '<svg ' . $attrs . '><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>',
+        default => '<svg ' . $attrs . '><circle cx="12" cy="12" r="9"/></svg>',
+    };
+};
+
 layout_start($teacher ? 'Seluruh Kelompok' : 'Kelompok Saya', 'teams');
 
 if (!$teacher) {
@@ -375,7 +498,7 @@ if (!$teacher) {
             . '</button>';
     } else {
         $headingAction .= '<button type="button" class="team-action-item is-disabled" role="menuitem" aria-disabled="true" disabled>'
-            . '<div class="team-action-icon muted" aria-hidden="true">🔒</div>'
+            . '<div class="team-action-icon muted" aria-hidden="true">' . $teamIcon('lock', 16) . '</div>'
             . '<div class="team-action-text"><strong>Buat Kelompok</strong><span>' . e($createDisabledReason) . '</span></div>'
             . '</button>';
     }
@@ -389,7 +512,7 @@ if (!$teacher) {
             . '</button>';
     } else {
         $headingAction .= '<button type="button" class="team-action-item is-disabled" role="menuitem" aria-disabled="true" disabled>'
-            . '<div class="team-action-icon muted" aria-hidden="true">🔒</div>'
+            . '<div class="team-action-icon muted" aria-hidden="true">' . $teamIcon('lock', 16) . '</div>'
             . '<div class="team-action-text"><strong>Gabung Kelompok</strong><span>' . e($joinDisabledReason) . '</span></div>'
             . '</button>';
     }
@@ -441,7 +564,7 @@ if ($error) {
 
         <?php if (!$groups): ?>
             <div class="empty-state team-empty-state">
-                <span class="empty-illustration" aria-hidden="true">👥</span>
+                <span class="empty-illustration" aria-hidden="true"><?= $teamIcon('users', 28) ?></span>
                 <b><?= $teacher ? 'Belum ada kelompok di kelasmu' : 'Kamu belum tergabung ke kelompok' ?></b>
                 <p>
                     <?= $teacher
@@ -481,7 +604,7 @@ if ($error) {
                 ?>
                 <article class="group-card">
                     <div class="group-card-head">
-                        <div class="group-symbol" aria-hidden="true">✦</div>
+                        <div class="group-symbol" aria-hidden="true"><?= $teamIcon('users', 18) ?></div>
                         <div class="group-main">
                             <div class="group-title-row">
                                 <h3><?= e($g['name']) ?></h3>
@@ -507,7 +630,7 @@ if ($error) {
                             <div class="group-section-label">PROJECT MANAGER</div>
                             <div class="group-pm-row">
                                 <strong class="group-pm-name"><?= e($pm ? $pm['name'] : 'Belum ditetapkan') ?></strong>
-                                <span class="group-pm-badge">★ <?= $pm ? 'Project Manager' : 'Belum ada PM' ?></span>
+                                <span class="group-pm-badge"><?= $teamIcon('star', 12) ?> <span><?= $pm ? 'Project Manager' : 'Belum ada PM' ?></span></span>
                             </div>
                             <?php if ($pm && !empty($pm['nim_nip']) && $canSeeCode): ?>
                                 <div class="group-pm-nim">NIM: <?= e($pm['nim_nip']) ?></div>
@@ -524,9 +647,11 @@ if ($error) {
                                         type="button"
                                         data-copy="<?= e($code) ?>"
                                         data-copy-message="Kode berhasil disalin"
+                                        data-copy-feedback="Tersalin"
                                         aria-label="Salin kode undangan <?= e($code) ?>"
                                         title="Salin kode undangan">
-                                        ⧉ Salin Kode
+                                        <?= $teamIcon('copy', 14) ?>
+                                        <span data-copy-label>Salin Kode</span>
                                     </button>
                                 </div>
                             </div>
@@ -543,20 +668,39 @@ if ($error) {
                         <?php else: ?>
                             <div class="group-member-list">
                                 <?php foreach ($members as $m): ?>
-                                    <?php $mIsPm = ($m['role_in_group'] ?? '') === 'ketua'; ?>
+                                    <?php
+                                    $mIsPm = ($m['role_in_group'] ?? '') === 'ketua';
+                                    $mUid = (string) ($m['user_id'] ?? '');
+                                    $mName = (string) ($m['name'] ?? 'Anggota');
+                                    $canRemoveMember = ($teacher || $isPm) && !$mIsPm && valid_uuid($mUid);
+                                    ?>
                                     <span class="member-chip <?= $mIsPm ? 'chip-pm' : '' ?>">
-                                        <span class="avatar" aria-hidden="true"><?= e(mb_strtoupper(mb_substr($m['name'] ?? '?', 0, 1))) ?></span>
+                                        <span class="avatar" aria-hidden="true"><?= e(mb_strtoupper(mb_substr($mName !== '' ? $mName : '?', 0, 1))) ?></span>
                                         <span class="chip-label">
-                                            <span class="chip-name"><?= e($m['name'] ?? 'Anggota') ?></span>
+                                            <span class="chip-name"><?= e($mName) ?></span>
                                             <span class="member-role-tag <?= $mIsPm ? 'is-pm' : '' ?>"><?= $mIsPm ? 'PM' : 'Anggota' ?></span>
                                         </span>
+                                        <?php if ($canRemoveMember): ?>
+                                            <button
+                                                type="button"
+                                                class="chip-remove"
+                                                data-remove-member-open
+                                                data-team-id="<?= e($g['id']) ?>"
+                                                data-team-name="<?= e($g['name']) ?>"
+                                                data-member-id="<?= e($mUid) ?>"
+                                                data-member-name="<?= e($mName) ?>"
+                                                aria-label="Keluarkan <?= e($mName) ?> dari <?= e($g['name']) ?>"
+                                                title="Keluarkan <?= e($mName) ?>">
+                                                <?= $teamIcon('user-minus', 13) ?>
+                                            </button>
+                                        <?php endif; ?>
                                     </span>
                                 <?php endforeach; ?>
                             </div>
                         <?php endif; ?>
                     </div>
 
-                    <div class="group-card-foot">
+                    <div class="group-card-foot team-card-footer">
                         <div class="group-foot-links">
                             <?php if (!empty($g['parent_group_id'])): ?>
                                 <a class="text-link" href="class_detail.php?id=<?= urlencode((string) $g['parent_group_id']) ?>">
@@ -568,8 +712,25 @@ if ($error) {
                                     </a>
                                 <?php endif; ?>
                             <?php endif; ?>
+                            <?php if ($isPm): ?>
+                                <span class="team-pm-leave-hint" title="Project Manager tidak dapat keluar sebelum peran PM dialihkan oleh Dosen">
+                                    <?= $teamIcon('info', 13) ?>
+                                    <span>Peran PM aktif — alihkan PM lewat Dosen sebelum keluar</span>
+                                </span>
+                            <?php endif; ?>
                         </div>
                         <div class="group-foot-actions">
+                            <?php if (!$teacher && !$isPm): ?>
+                                <button
+                                    class="btn danger-outline small team-foot-btn"
+                                    type="button"
+                                    data-leave-team-open
+                                    data-team-id="<?= e($g['id']) ?>"
+                                    data-team-name="<?= e($g['name']) ?>">
+                                    <?= $teamIcon('log-out', 14) ?>
+                                    <span>Keluar dari Kelompok</span>
+                                </button>
+                            <?php endif; ?>
                             <a class="btn secondary small" href="team_detail.php?id=<?= urlencode($g['id']) ?>">
                                 Detail Kelompok ↗
                             </a>
@@ -663,5 +824,82 @@ if ($error) {
         </div>
     </div>
 <?php endif; ?>
+
+<?php if (!$teacher): ?>
+    <!-- MODAL KONFIRMASI KELUAR KELOMPOK -->
+    <div class="modal-overlay" id="leaveTeamModal" hidden>
+        <div class="modal-box">
+            <div class="modal-head">
+                <div>
+                    <h3>Keluar dari Kelompok</h3>
+                    <small>Konfirmasi keluar dari keanggotaan kelompok kolaborasi.</small>
+                </div>
+                <button class="modal-close" type="button" data-modal-close="leaveTeamModal" aria-label="Tutup">
+                    <?= $teamIcon('x', 15) ?>
+                </button>
+            </div>
+            <form method="post">
+                <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+                <input type="hidden" name="action" value="leave_team">
+                <input type="hidden" name="team_id" id="leaveTeamId" value="">
+                <div class="modal-body">
+                    <div class="modal-confirm-card">
+                        <div class="modal-confirm-row">
+                            <span>Kelompok</span>
+                            <strong id="leaveTeamName">-</strong>
+                        </div>
+                    </div>
+                    <p class="modal-confirm-note">
+                        Kamu akan keluar dari daftar anggota aktif kelompok ini. Seluruh riwayat kontribusi (WEI V1, Shadow V2, dan telemetry) tetap tersimpan untuk kebutuhan audit.
+                    </p>
+                </div>
+                <div class="modal-foot">
+                    <button class="btn secondary" type="button" data-modal-close="leaveTeamModal">Batal</button>
+                    <button class="btn danger" type="submit">Keluar dari Kelompok</button>
+                </div>
+            </form>
+        </div>
+    </div>
+<?php endif; ?>
+
+<!-- MODAL KONFIRMASI KELUARKAN ANGGOTA (PM & DOSEN) -->
+<div class="modal-overlay" id="removeMemberModal" hidden>
+    <div class="modal-box">
+        <div class="modal-head">
+            <div>
+                <h3>Keluarkan Anggota Kelompok</h3>
+                <small>Konfirmasi penghapusan keanggotaan dari kelompok.</small>
+            </div>
+            <button class="modal-close" type="button" data-modal-close="removeMemberModal" aria-label="Tutup">
+                <?= $teamIcon('x', 15) ?>
+            </button>
+        </div>
+        <form method="post">
+            <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+            <input type="hidden" name="action" value="remove_team_member">
+            <input type="hidden" name="team_id" id="removeMemberTeamId" value="">
+            <input type="hidden" name="user_id" id="removeMemberUserId" value="">
+            <div class="modal-body">
+                <div class="modal-confirm-card">
+                    <div class="modal-confirm-row">
+                        <span>Kelompok</span>
+                        <strong id="removeMemberTeamName">-</strong>
+                    </div>
+                    <div class="modal-confirm-row">
+                        <span>Anggota</span>
+                        <strong id="removeMemberUserName">-</strong>
+                    </div>
+                </div>
+                <p class="modal-confirm-note">
+                    Anggota yang dikeluarkan tidak lagi tergabung di kelompok ini, namun riwayat kontribusi dan log aktivitas sebelumnya tetap dipertahankan secara utuh.
+                </p>
+            </div>
+            <div class="modal-foot">
+                <button class="btn secondary" type="button" data-modal-close="removeMemberModal">Batal</button>
+                <button class="btn danger" type="submit">Keluarkan Anggota</button>
+            </div>
+        </form>
+    </div>
+</div>
 
 <?php layout_end(); ?>

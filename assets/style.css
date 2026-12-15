@@ -11633,6 +11633,383 @@ tbody tr:hover .sticky-col {
 }
 
 /* ==========================================================================
+   GLOBAL MODAL ARCHITECTURE, CHECKBOX/RADIO RESET & CHOICE LISTS
+   ========================================================================== */
+.modal-overlay {
+  padding: 16px;
+  overflow-y: auto;
+}
+
+.modal-box {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  overflow: hidden;
+}
+
+.modal-box > form,
+.fs-modal > form {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  margin: 0;
+}
+
+.modal-head {
+  flex-shrink: 0;
+  gap: 12px;
+}
+
+.modal-close {
+  flex-shrink: 0;
+}
+
+.modal-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  min-height: 0;
+  -webkit-overflow-scrolling: touch;
+}
+
+.modal-foot {
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+/* Checkbox & Radio Reset (override .form-group input width: 100%) */
+input[type="checkbox"],
+input[type="radio"],
+.form-group input[type="checkbox"],
+.form-group input[type="radio"] {
+  width: auto;
+  height: auto;
+  min-width: 16px;
+  min-height: 16px;
+  padding: 0;
+  margin: 0;
+  display: inline-block;
+  flex-shrink: 0;
+  accent-color: var(--violet);
+  cursor: pointer;
+}
+
+.form-group input[type="checkbox"] {
+  border-radius: 4px;
+}
+
+.form-group input[type="radio"] {
+  border-radius: 999px;
+}
+
+/* Choice List Cards (Initial Members, etc.) */
+.modal-choice-list {
+  max-height: 185px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 6px;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+:root[data-theme="dark"] .modal-choice-list {
+  background: #0b0f19;
+  border-color: var(--line);
+}
+
+.form-group label.modal-choice-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 8px;
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.form-group label.modal-choice-item:hover:not(.is-disabled) {
+  background: var(--violet-light);
+  border-color: rgba(116, 99, 246, 0.25);
+}
+
+.form-group label.modal-choice-item.is-disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.modal-choice-info {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.modal-choice-name {
+  font-weight: 600;
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.modal-choice-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.modal-choice-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(116, 99, 246, 0.1);
+  color: var(--violet-dark);
+  white-space: nowrap;
+}
+
+:root[data-theme="dark"] .modal-choice-badge {
+  background: rgba(139, 92, 246, 0.2);
+  color: #c4b5fd;
+}
+
+.modal-choice-pm-tag {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(16, 185, 129, 0.12);
+  color: #047857;
+  white-space: nowrap;
+}
+
+:root[data-theme="dark"] .modal-choice-pm-tag {
+  background: rgba(45, 212, 191, 0.16);
+  color: #6ee7b7;
+}
+
+/* Radio Group Cards (Target Scope, etc.) */
+.modal-radio-group {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.form-group label.modal-radio-card {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--white);
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.form-group label.modal-radio-card:hover {
+  border-color: var(--violet);
+}
+
+.form-group label.modal-radio-card:has(input:checked) {
+  border-color: var(--violet);
+  background: var(--violet-light);
+}
+
+:root[data-theme="dark"] .form-group label.modal-radio-card {
+  background: #0b0f19;
+  border-color: var(--line);
+}
+
+:root[data-theme="dark"] .form-group label.modal-radio-card:has(input:checked) {
+  border-color: #8b7cff;
+  background: rgba(139, 124, 255, 0.16);
+}
+
+@media (max-width: 560px) {
+  .modal-overlay {
+    padding: 12px;
+  }
+  .modal-box {
+    max-height: calc(100vh - 24px);
+    max-height: calc(100dvh - 24px);
+  }
+  .modal-head {
+    padding: 16px 18px;
+  }
+  .modal-body {
+    padding: 16px 18px;
+  }
+  .modal-foot {
+    padding: 14px 18px;
+  }
+  .modal-radio-group {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ==========================================================================
+   TEAMS & CLASS DETAIL: MEMBER CHIPS, COPY FEEDBACK, CARD FOOTER & MODALS
+   ========================================================================== */
+.group-pm-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.group-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.group-copy-btn.is-copied {
+  border-color: #10b981;
+  color: #047857;
+  background: rgba(16, 185, 129, 0.1);
+}
+
+:root[data-theme="dark"] .group-copy-btn.is-copied {
+  border-color: #2dd4bf;
+  color: #5eead4;
+  background: rgba(45, 212, 191, 0.14);
+}
+
+.group-member-list,
+.team-member-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.member-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px 5px 6px;
+  max-width: 100%;
+}
+
+.member-chip .chip-remove {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #94a3b8;
+  padding: 0;
+  margin-left: 2px;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.member-chip .chip-remove:hover {
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.3);
+  color: #dc2626;
+}
+
+:root[data-theme="dark"] .member-chip .chip-remove {
+  color: #94a3b8;
+}
+
+:root[data-theme="dark"] .member-chip .chip-remove:hover {
+  background: rgba(239, 68, 68, 0.18);
+  border-color: rgba(248, 113, 113, 0.36);
+  color: #fca5a5;
+}
+
+.team-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-top: 14px;
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+.team-foot-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.team-pm-leave-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.modal-confirm-card {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+:root[data-theme="dark"] .modal-confirm-card {
+  background: #0b0f19;
+  border-color: var(--line);
+}
+
+.modal-confirm-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12.5px;
+  flex-wrap: wrap;
+}
+
+.modal-confirm-row span {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.modal-confirm-row strong {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.modal-confirm-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+/* ==========================================================================
    WBS GROUP NAME BADGE — DARK MODE BACKGROUND REFINEMENT
    Scoped strictly to .kanban-card-badges .pill.blue-pill (preserves Light Mode & text color)
    ========================================================================== */

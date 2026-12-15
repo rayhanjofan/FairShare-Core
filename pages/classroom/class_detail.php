@@ -473,17 +473,42 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             flash("<b>" . e($student['name']) . "</b> berhasil ditambahkan ke kelompok <b>" . e($team['name']) . "</b>.");
             redirect("class_detail.php?id=" . urlencode($classId) . "#teams");
         } elseif ($action === 'remove_team_member') {
-            // Dosen mengeluarkan mahasiswa dari kelompok
-            if (!$teacher) {
-                http_response_code(403);
-                exit('Hanya dosen yang dapat mengeluarkan anggota kelompok.');
-            }
-
+            // Dosen pemilik kelas atau PM kelompok mengeluarkan anggota non-PM
             $targetTeamId = trim((string) ($_POST['team_id'] ?? ''));
             $memberUid = trim((string) ($_POST['user_id'] ?? ''));
 
             if (!valid_uuid($targetTeamId) || !valid_uuid($memberUid)) {
                 throw new RuntimeException('Parameter tidak valid.');
+            }
+
+            // Pastikan kelompok berada di kelas ini
+            $teamCheck = $pdo->prepare("
+                SELECT id::text AS id, name
+                FROM public.groups
+                WHERE id = CAST(:tid AS uuid)
+                  AND parent_group_id = CAST(:cid AS uuid)
+                  AND group_type = 'team'
+                LIMIT 1
+            ");
+            $teamCheck->execute(['tid' => $targetTeamId, 'cid' => $classId]);
+            $targetTeam = $teamCheck->fetch(PDO::FETCH_ASSOC);
+            if (!$targetTeam) {
+                throw new RuntimeException('Kelompok tidak ditemukan pada kelas ini.');
+            }
+
+            $isClassOwner = $teacher && can_manage_group($class, $user);
+            $actorRoleStmt = $pdo->prepare("
+                SELECT role_in_group
+                FROM public.group_members
+                WHERE group_id = CAST(:tid AS uuid) AND user_id = CAST(:uid AS uuid)
+                LIMIT 1
+            ");
+            $actorRoleStmt->execute(['tid' => $targetTeamId, 'uid' => (string) $user['id']]);
+            $isActorPm = ((string) $actorRoleStmt->fetchColumn()) === 'ketua';
+
+            if (!$isClassOwner && !$isActorPm) {
+                http_response_code(403);
+                exit('Hanya Dosen pengampu kelas atau Project Manager kelompok yang dapat mengeluarkan anggota.');
             }
 
             // Periksa role anggota yang akan dihapus
@@ -503,14 +528,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             if ($member['role_in_group'] === 'ketua') {
-                // Periksa apakah masih ada anggota lain
-                $otherCount = (int) $pdo->query("
-                    SELECT COUNT(*) FROM public.group_members
-                    WHERE group_id = CAST('$targetTeamId' AS uuid) AND user_id <> CAST('$memberUid' AS uuid)
-                ")->fetchColumn();
-                if ($otherCount > 0) {
-                    throw new RuntimeException('Tidak dapat menghapus Project Manager aktif saat kelompok masih memiliki anggota lain. Silakan alihkan Project Manager terlebih dahulu.');
-                }
+                throw new RuntimeException('Tidak dapat mengeluarkan Project Manager aktif. Silakan alihkan Project Manager terlebih dahulu.');
             }
 
             $del = $pdo->prepare("
@@ -520,7 +538,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $del->execute(['tid' => $targetTeamId, 'uid' => $memberUid]);
 
             log_activity('Anggota dikeluarkan', "{$member['name']} dikeluarkan dari {$member['team_name']}", 'warning');
-            flash("<b>" . e($member['name']) . "</b> telah dikeluarkan dari kelompok <b>" . e($member['team_name']) . "</b>.");
+            flash("<b>" . e($member['name']) . "</b> telah dikeluarkan dari kelompok <b>" . e($member['team_name']) . "</b>. Riwayat kontribusi tetap tersimpan.");
             redirect("class_detail.php?id=" . urlencode($classId) . "#teams");
         } elseif ($action === 'create_task') {
             // Dosen membuat tugas untuk kelompok di kelas
@@ -983,6 +1001,15 @@ layout_start($class['name'] . ' · Kelas', 'classes');
 
                         <div class="team-members-list">
                             <div class="team-members-caption">ANGGOTA KELOMPOK:</div>
+                            <?php
+                            $isActorTeamPm = false;
+                            foreach ($tMembers as $tmCheck) {
+                                if (strtolower((string) ($tmCheck['user_id'] ?? '')) === strtolower((string) $user['id']) && ($tmCheck['role_in_group'] ?? '') === 'ketua') {
+                                    $isActorTeamPm = true;
+                                    break;
+                                }
+                            }
+                            ?>
                             <div class="team-member-badges">
                                 <?php foreach ($tMembers as $m): ?>
                                     <span class="member-chip <?= $m['role_in_group'] === 'ketua' ? 'chip-pm' : '' ?>">
@@ -991,16 +1018,19 @@ layout_start($class['name'] . ' · Kelas', 'classes');
                                             <?= e($m['name']) ?>
                                             <?= $m['role_in_group'] === 'ketua' ? '<i>(PM)</i>' : '' ?>
                                         </span>
-                                        <?php if ($teacher && $m['role_in_group'] !== 'ketua'): ?>
-                                            <form method="post" style="display:inline;"
+                                        <?php if (($teacher || $isActorTeamPm) && $m['role_in_group'] !== 'ketua'): ?>
+                                            <button class="chip-remove"
+                                                type="button"
+                                                data-remove-member-open
+                                                data-team-id="<?= e($t['id']) ?>"
+                                                data-team-name="<?= e($t['name']) ?>"
+                                                data-member-id="<?= e($m['user_id']) ?>"
+                                                data-member-name="<?= e($m['name'] ?? 'Anggota') ?>"
                                                 data-confirm-message="<?= e('Keluarkan ' . (string) ($m['name'] ?? '') . ' dari kelompok ini?') ?>"
-                                                onsubmit="return confirm(this.getAttribute('data-confirm-message'));">
-                                                <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
-                                                <input type="hidden" name="action" value="remove_team_member">
-                                                <input type="hidden" name="team_id" value="<?= e($t['id']) ?>">
-                                                <input type="hidden" name="user_id" value="<?= e($m['user_id']) ?>">
-                                                <button class="chip-remove" type="submit" title="Keluarkan anggota">✕</button>
-                                            </form>
+                                                aria-label="Keluarkan <?= e($m['name'] ?? 'Anggota') ?> dari <?= e($t['name']) ?>"
+                                                title="Keluarkan <?= e($m['name'] ?? 'Anggota') ?>">
+                                                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="22" x2="16" y1="11" y2="11"/></svg>
+                                            </button>
                                         <?php endif; ?>
                                     </span>
                                 <?php endforeach; ?>
@@ -1412,7 +1442,7 @@ layout_start($class['name'] . ' · Kelas', 'classes');
                 </div>
                 <div class="form-group">
                     <label>Pilih Project Manager (Ketua Kelompok) <span class="text-danger">*</span></label>
-                    <select name="pm_user_id" required>
+                    <select name="pm_user_id" required data-pm-select>
                         <?php if (!$teacher): ?>
                             <option value="<?= e($user['id']) ?>" selected>Diri Saya Sendiri (<?= e($user['name']) ?>)
                             </option>
@@ -1433,12 +1463,17 @@ layout_start($class['name'] . ' · Kelas', 'classes');
                 <?php if ($teacher && count($unassignedStudents) > 0): ?>
                     <div class="form-group">
                         <label>Pilih Anggota Awal Lainnya (Opsional)</label>
-                        <div
-                            style="max-height:140px; overflow-y:auto; border:1px solid #ebebf4; border-radius:8px; padding:8px;">
+                        <div class="modal-choice-list" data-initial-members-list>
                             <?php foreach ($unassignedStudents as $us): ?>
-                                <label style="display:flex; align-items:center; gap:8px; margin-bottom:6px; font-size:12px;">
+                                <label class="modal-choice-item" data-initial-member-item="<?= e($us['user_id']) ?>">
                                     <input type="checkbox" name="initial_members[]" value="<?= e($us['user_id']) ?>">
-                                    <span><?= e($us['name']) ?> (NIM: <?= e($us['nim_nip'] ?: '—') ?>)</span>
+                                    <span class="modal-choice-info">
+                                        <span class="modal-choice-name"><?= e($us['name']) ?></span>
+                                        <span class="modal-choice-meta">
+                                            <span class="modal-choice-pm-tag" hidden>Sudah menjadi PM</span>
+                                            <span class="modal-choice-badge">NIM: <?= e($us['nim_nip'] ?: '—') ?></span>
+                                        </span>
+                                    </span>
                                 </label>
                             <?php endforeach; ?>
                         </div>
@@ -1584,16 +1619,16 @@ layout_start($class['name'] . ' · Kelas', 'classes');
                     </div>
                     <div class="form-group">
                         <label>Kelompok Penerima Tugas <span class="text-danger">*</span></label>
-                        <div style="margin-bottom:8px;">
-                            <label style="margin-right:16px;">
+                        <div class="modal-radio-group">
+                            <label class="modal-radio-card">
                                 <input type="radio" name="target_scope" value="all" checked
                                     onchange="document.getElementById('teamSelectRow').hidden = true;">
-                                Semua Kelompok di Kelas (<?= $totalTeams ?> kelompok)
+                                <span>Semua Kelompok di Kelas (<?= $totalTeams ?> kelompok)</span>
                             </label>
-                            <label>
+                            <label class="modal-radio-card">
                                 <input type="radio" name="target_scope" value="single"
                                     onchange="document.getElementById('teamSelectRow').hidden = false;">
-                                Kelompok Tertentu
+                                <span>Kelompok Tertentu</span>
                             </label>
                         </div>
                         <div id="teamSelectRow" hidden>
@@ -1618,6 +1653,46 @@ layout_start($class['name'] . ' · Kelas', 'classes');
         </div>
     </div>
 <?php endif; ?>
+
+<!-- MODAL KONFIRMASI KELUARKAN ANGGOTA (DOSEN & PM) -->
+<div class="modal-overlay" id="removeMemberModal" hidden>
+    <div class="modal-box">
+        <div class="modal-head">
+            <div>
+                <h3>Keluarkan Anggota Kelompok</h3>
+                <small>Konfirmasi penghapusan keanggotaan dari kelompok.</small>
+            </div>
+            <button class="modal-close" type="button" data-modal-close="removeMemberModal" aria-label="Tutup">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+            </button>
+        </div>
+        <form method="post">
+            <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+            <input type="hidden" name="action" value="remove_team_member">
+            <input type="hidden" name="team_id" id="removeMemberTeamId" value="">
+            <input type="hidden" name="user_id" id="removeMemberUserId" value="">
+            <div class="modal-body">
+                <div class="modal-confirm-card">
+                    <div class="modal-confirm-row">
+                        <span>Kelompok</span>
+                        <strong id="removeMemberTeamName">-</strong>
+                    </div>
+                    <div class="modal-confirm-row">
+                        <span>Anggota</span>
+                        <strong id="removeMemberUserName">-</strong>
+                    </div>
+                </div>
+                <p class="modal-confirm-note">
+                    Anggota yang dikeluarkan tidak lagi tergabung di kelompok ini, namun riwayat kontribusi dan log aktivitas sebelumnya tetap dipertahankan secara utuh.
+                </p>
+            </div>
+            <div class="modal-foot">
+                <button class="btn secondary" type="button" data-modal-close="removeMemberModal">Batal</button>
+                <button class="btn danger" type="submit">Keluarkan Anggota</button>
+            </div>
+        </form>
+    </div>
+</div>
 
 <script>
     document.addEventListener("DOMContentLoaded", function () {

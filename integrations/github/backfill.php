@@ -72,10 +72,12 @@ try {
         if ($result['status'] === 'rate_limited') {
             flash('Terkena rate limit GitHub API. Lanjutkan setelah ' . ($result['retry_after_at'] ?? 'beberapa saat') . '.', 'warning');
         } else {
+            $reattributedCount = (int) ($result['reattributed'] ?? 0);
             flash(
                 'Import batch 1 selesai. Baru: ' . (int) $result['inserted']
                 . ', duplikat dilewati: ' . (int) $result['skipped_duplicates']
                 . ', unattributed: ' . (int) $result['unattributed']
+                . ($reattributedCount > 0 ? ', re-atribusi: ' . $reattributedCount : '')
                 . ($result['has_more'] ? '. Masih ada halaman berikutnya — klik Lanjutkan Import.' : '. Seluruh rentang selesai diimpor.'),
                 $result['has_more'] ? 'warning' : 'success'
             );
@@ -86,10 +88,12 @@ try {
         if ($result['status'] === 'rate_limited') {
             flash('Rate limit GitHub API masih aktif. Lanjutkan setelah ' . ($result['retry_after_at'] ?? 'beberapa saat') . '.', 'warning');
         } else {
+            $reattributedCount = (int) ($result['reattributed'] ?? 0);
             flash(
                 'Lanjutan import halaman ' . (int) ($result['page'] ?? 1) . ' selesai. Baru: ' . (int) $result['inserted']
                 . ', duplikat dilewati: ' . (int) $result['skipped_duplicates']
                 . ', unattributed: ' . (int) $result['unattributed']
+                . ($reattributedCount > 0 ? ', re-atribusi: ' . $reattributedCount : '')
                 . (!empty($result['has_more']) ? '. Masih ada halaman berikutnya.' : '. Seluruh rentang selesai diimpor.'),
                 !empty($result['has_more']) ? 'warning' : 'success'
             );

@@ -31,9 +31,11 @@ if (!fs_github_app_schema_available($pdo)) {
 
 try {
     $result = fs_github_sync_task($taskId, $pdo);
+    $reattributedCount = (int) ($result['reattributed'] ?? 0);
     $message = 'Sinkronisasi GitHub selesai. Aktivitas baru: ' . (int) $result['inserted']
         . ' (valid: ' . (int) $result['valid']
         . ', belum terverifikasi: ' . (int) $result['unattributed']
+        . ($reattributedCount > 0 ? ', re-atribusi: ' . $reattributedCount : '')
         . ', duplikat dilewati: ' . (int) $result['skipped_duplicates'] . ').';
     flash($message, 'success');
 } catch (Throwable $e) {
