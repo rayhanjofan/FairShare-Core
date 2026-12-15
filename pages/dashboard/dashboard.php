@@ -442,11 +442,11 @@ echo '<section class="welcome-banner">
 
 <!-- KARTU STATISTIK UTAMA DASHBOARD -->
 <?php if ($teacher): ?>
-    <div class="stats-grid">
+    <div class="stats-grid teacher-dashboard-stats">
         <article class="stat-card">
             <div class="stat-top">
                 <span class="stat-label">KELAS DIKELOLA</span>
-                <span class="stat-icon violet">▤</span>
+                <span class="stat-icon violet" aria-hidden="true">🏫</span>
             </div>
             <div class="stat-number"><?= count($overviewClasses) ?><small> kelas</small></div>
             <div class="stat-foot">
@@ -458,7 +458,7 @@ echo '<section class="welcome-banner">
         <article class="stat-card">
             <div class="stat-top">
                 <span class="stat-label">MAHASISWA AKTIF</span>
-                <span class="stat-icon blue">♧</span>
+                <span class="stat-icon blue" aria-hidden="true">👥</span>
             </div>
             <div class="stat-number"><?= $totalStudents ?><small> mahasiswa</small></div>
             <div class="stat-foot">
@@ -470,7 +470,7 @@ echo '<section class="welcome-banner">
         <article class="stat-card">
             <div class="stat-top">
                 <span class="stat-label">PENYELESAIAN TUGAS</span>
-                <span class="stat-icon green">✓</span>
+                <span class="stat-icon green" aria-hidden="true">✅</span>
             </div>
             <div class="stat-number"><?= $completedTasks ?><small> / <?= $totalTasks ?></small></div>
             <div class="stat-foot">
@@ -485,7 +485,7 @@ echo '<section class="welcome-banner">
         <article class="stat-card">
             <div class="stat-top">
                 <span class="stat-label">AKTIVITAS TELEMETRI</span>
-                <span class="stat-icon orange">⌁</span>
+                <span class="stat-icon orange" aria-hidden="true">⚖️</span>
             </div>
             <div class="stat-number"><?= count($mine) ?><small> event</small></div>
             <div class="stat-foot">

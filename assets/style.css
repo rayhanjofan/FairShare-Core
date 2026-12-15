@@ -11578,42 +11578,60 @@ tbody tr:hover .sticky-col {
   text-align: left;
 }
 
-/* 1, 3, 5, 7. Dark Mode Stat Icon Badges — semantic dark-tinted surfaces */
-:root[data-theme="dark"] .student-dashboard-stats .stat-icon.violet {
+/* 1, 3, 5, 7. Dark Mode Stat Icon Badges — semantic dark-tinted surfaces (Mahasiswa & Dosen) */
+:root[data-theme="dark"] .student-dashboard-stats .stat-icon.violet,
+:root[data-theme="dark"] .teacher-dashboard-stats .stat-icon.violet {
   background: var(--classes-badge-bg);
   color: #c4bcff;
   border: 1px solid var(--classes-badge-border);
 }
 
-:root[data-theme="dark"] .student-dashboard-stats .stat-icon.blue {
+:root[data-theme="dark"] .student-dashboard-stats .stat-icon.blue,
+:root[data-theme="dark"] .teacher-dashboard-stats .stat-icon.blue {
   background: rgba(147, 197, 253, 0.22);
   color: var(--task-progress-text);
   border: 1px solid rgba(147, 197, 253, 0.36);
 }
 
-:root[data-theme="dark"] .student-dashboard-stats .stat-icon.green {
+:root[data-theme="dark"] .student-dashboard-stats .stat-icon.green,
+:root[data-theme="dark"] .teacher-dashboard-stats .stat-icon.green {
   background: var(--task-done-bg);
   color: var(--task-done-text);
   border: 1px solid var(--task-done-border);
 }
 
-:root[data-theme="dark"] .student-dashboard-stats .stat-icon.orange {
+:root[data-theme="dark"] .student-dashboard-stats .stat-icon.orange,
+:root[data-theme="dark"] .teacher-dashboard-stats .stat-icon.orange {
   background: var(--task-review-bg);
   color: var(--task-review-text);
   border: 1px solid var(--task-review-border);
 }
 
-/* 4 & 6. Dark Mode Stat Foot Badges (1 kelas diikuti & 0.0% selesai) */
-:root[data-theme="dark"] .student-dashboard-stats .blue-pill {
+/* 4 & 6. Dark Mode Stat Foot Badges (Mahasiswa & Dosen) */
+:root[data-theme="dark"] .teacher-dashboard-stats .pill.purple {
+  background: var(--classes-badge-bg);
+  color: var(--classes-badge-text);
+  border: 1px solid var(--classes-badge-border);
+}
+
+:root[data-theme="dark"] .student-dashboard-stats .blue-pill,
+:root[data-theme="dark"] .teacher-dashboard-stats .blue-pill {
   background: var(--task-progress-bg);
   color: var(--task-progress-text);
   border: 1px solid var(--task-progress-border);
 }
 
-:root[data-theme="dark"] .student-dashboard-stats .green-pill {
+:root[data-theme="dark"] .student-dashboard-stats .green-pill,
+:root[data-theme="dark"] .teacher-dashboard-stats .green-pill {
   background: var(--task-done-bg);
   color: var(--task-done-text);
   border: 1px solid var(--task-done-border);
+}
+
+:root[data-theme="dark"] .teacher-dashboard-stats .orange-pill {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+  border: 1px solid rgba(245, 158, 11, 0.35);
 }
 
 /* ==========================================================================
