@@ -61,10 +61,10 @@ function fs_v2_icon_svg(string $name, int $size = 16): string
 function fs_v2_monitor_attribution_badge(bool $isUnattributed, string $contributorName): string
 {
     if ($isUnattributed) {
-        return '<span class="fs-v2-attr fs-v2-attr--unattributed">Unattributed</span>'
+        return '<span class="fs-v2-attr fs-v2-attr--unattributed" title="Unattributed — Identitas belum terverifikasi">Belum Teridentifikasi</span>'
             . '<div class="fs-v2-attr-sub">Identitas belum terverifikasi</div>';
     }
-    return '<span class="fs-v2-attr fs-v2-attr--attributed">Attributed</span>'
+    return '<span class="fs-v2-attr fs-v2-attr--attributed" title="Attributed — Identitas terverifikasi">Teridentifikasi</span>'
         . '<div class="fs-v2-attr-name"><b>' . e($contributorName) . '</b></div>';
 }
 

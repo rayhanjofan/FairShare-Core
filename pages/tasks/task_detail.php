@@ -405,7 +405,7 @@ if ($error !== '') {
 
                 <?php if (!empty($task['external_resource_id'])): ?>
                     <div class="task-action-row">
-                        <form method="post" action="integrations/google/sync.php">
+                        <form method="post" action="integrations/google/sync.php" class="task-inline-form">
                             <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
                             <input type="hidden" name="task_id" value="<?= e($taskId) ?>">
                             <button class="btn secondary task-btn-icon" type="submit">
@@ -415,11 +415,14 @@ if ($error !== '') {
                         </form>
 
                         <?php if ($canManageResource): ?>
-                            <form method="post" onsubmit="return confirm('Apakah kamu yakin ingin melepas dokumen ini dari tugas?');">
+                            <form method="post" class="task-inline-form" onsubmit="return confirm('Apakah kamu yakin ingin melepas dokumen ini dari tugas?');">
                                 <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
                                 <input type="hidden" name="task_id" value="<?= e($taskId) ?>">
                                 <input type="hidden" name="action" value="clear_resource">
-                                <button class="btn danger" type="submit">Lepas Dokumen</button>
+                                <button class="btn danger-outline task-btn-icon" type="submit">
+                                    <?= $taskIcon('trash-2', 14) ?>
+                                    <span>Lepas Dokumen</span>
+                                </button>
                             </form>
                         <?php endif; ?>
                     </div>
@@ -428,9 +431,12 @@ if ($error !== '') {
                 <?php if ($canManageResource): ?>
                     <details class="task-resource-details">
                         <summary class="task-resource-summary">
-                            <?= empty($task['resource_url']) ? $taskIcon('link', 14) . ' <span>Hubungkan Dokumen Google Docs</span>' : $taskIcon('pencil', 14) . ' <span>Ganti URL Dokumen Google Docs</span>' ?>
+                            <span class="task-summary-left">
+                                <?= empty($task['resource_url']) ? $taskIcon('link', 14) . ' <span>Hubungkan Dokumen Google Docs</span>' : $taskIcon('pencil', 14) . ' <span>Ganti URL Dokumen Google Docs</span>' ?>
+                            </span>
+                            <span class="task-summary-chevron"><?= $taskIcon('chevron-down', 15) ?></span>
                         </summary>
-                        <form method="post" class="form-grid" style="margin-top:12px;">
+                        <form method="post" class="form-grid task-resource-form">
                             <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
                             <input type="hidden" name="task_id" value="<?= e($taskId) ?>">
                             <input type="hidden" name="action" value="save_resource">
@@ -510,7 +516,7 @@ if ($error !== '') {
 
                 <?php if (!empty($task['external_resource_id'])): ?>
                     <div class="task-action-row">
-                        <form method="post" action="integrations/github/sync.php">
+                        <form method="post" action="integrations/github/sync.php" class="task-inline-form">
                             <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
                             <input type="hidden" name="task_id" value="<?= e($taskId) ?>">
                             <button class="btn secondary task-btn-icon" type="submit">
@@ -520,11 +526,14 @@ if ($error !== '') {
                         </form>
 
                         <?php if ($canManageResource): ?>
-                            <form method="post" onsubmit="return confirm('Apakah kamu yakin ingin melepas repository ini dari tugas?');">
+                            <form method="post" class="task-inline-form" onsubmit="return confirm('Apakah kamu yakin ingin melepas repository ini dari tugas?');">
                                 <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
                                 <input type="hidden" name="task_id" value="<?= e($taskId) ?>">
                                 <input type="hidden" name="action" value="clear_resource">
-                                <button class="btn danger" type="submit">Lepas Repository</button>
+                                <button class="btn danger-outline task-btn-icon" type="submit">
+                                    <?= $taskIcon('trash-2', 14) ?>
+                                    <span>Lepas Repository</span>
+                                </button>
                             </form>
                         <?php endif; ?>
                     </div>
@@ -532,7 +541,7 @@ if ($error !== '') {
 
                 <?php if ($canManageResource && !empty($task['external_resource_id']) && $githubRepoMeta && ($githubRepoMeta['repo_status'] ?? '') === 'active' && ($githubRepoMeta['installation_status'] ?? '') === 'active'): ?>
                     <?php if (!$hasBackfillCol): ?>
-                        <div class="flash warning" style="margin-top:16px;">
+                        <div class="flash warning task-backfill-flash">
                             <b>Historical Repository Backfill belum aktif:</b> Migration <code>010_github_backfill_cursor.sql</code> belum diterapkan di database.
                         </div>
                     <?php else: ?>
@@ -551,7 +560,7 @@ if ($error !== '') {
                             <div class="task-backfill-head">
                                 <div>
                                     <b>Historical Repository Backfill</b>
-                                    <div class="muted" style="font-size:11.5px; margin-top:2px;">Impor histori commit lama (per batch 25 commit, aman terhadap duplikat webhook, WEI V1, &amp; Shadow V2).</div>
+                                    <div class="task-backfill-sub">Impor histori commit lama (per batch 25 commit, aman terhadap duplikat webhook, WEI V1, &amp; Shadow V2).</div>
                                 </div>
                                 <?php if ($bsStatus !== ''): ?>
                                     <span class="status-pill <?= $bsStatus === 'completed' ? 'success' : ($bsStatus === 'rate_limited' || $bsStatus === 'error' ? 'danger' : 'warning') ?>">
@@ -560,39 +569,57 @@ if ($error !== '') {
                                 <?php endif; ?>
                             </div>
 
-                            <form method="post" action="integrations/github/backfill.php" class="form-grid" style="margin-bottom:12px;">
+                            <form method="post" action="integrations/github/backfill.php" class="task-backfill-form">
                                 <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
                                 <input type="hidden" name="task_id" value="<?= e($taskId) ?>">
-                                <div>
-                                    <label>Tanggal Mulai (UTC) <span class="text-danger">*</span></label>
-                                    <input type="date" name="since_date" required value="<?= e($defaultSince) ?>">
+                                <div class="task-backfill-inputs">
+                                    <div class="task-backfill-field">
+                                        <label for="bf_since_date">Tanggal Mulai (UTC) <span class="text-danger">*</span></label>
+                                        <input id="bf_since_date" type="date" name="since_date" required value="<?= e($defaultSince) ?>">
+                                    </div>
+                                    <div class="task-backfill-field">
+                                        <label for="bf_until_date">Tanggal Akhir (Opsional, UTC)</label>
+                                        <input id="bf_until_date" type="date" name="until_date" value="<?= e($defaultUntil) ?>">
+                                    </div>
                                 </div>
-                                <div>
-                                    <label>Tanggal Akhir (Opsional, UTC)</label>
-                                    <input type="date" name="until_date" value="<?= e($defaultUntil) ?>">
-                                </div>
-                                <div class="task-backfill-actions">
-                                    <button class="btn secondary" type="submit" name="backfill_action" value="preview">Preview</button>
-                                    <button class="btn primary" type="submit" name="backfill_action" value="start">Mulai Import</button>
+                                <div class="task-backfill-toolbar">
+                                    <div class="task-backfill-toolbar-main">
+                                        <button class="btn secondary task-btn-icon" type="submit" name="backfill_action" value="preview">
+                                            <?= $taskIcon('eye', 14) ?>
+                                            <span>Preview</span>
+                                        </button>
+                                        <button class="btn primary task-btn-icon" type="submit" name="backfill_action" value="start">
+                                            <?= $taskIcon('refresh-cw', 14) ?>
+                                            <span>Mulai Import</span>
+                                        </button>
+                                    </div>
                                 </div>
                             </form>
 
                             <?php if ($canResumeBackfill || $canCancelBackfill): ?>
-                                <div class="task-backfill-actions" style="margin-bottom:12px;">
-                                    <?php if ($canResumeBackfill): ?>
-                                        <form method="post" action="integrations/github/backfill.php">
-                                            <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
-                                            <input type="hidden" name="task_id" value="<?= e($taskId) ?>">
-                                            <input type="hidden" name="backfill_action" value="resume">
-                                            <button class="btn primary" type="submit">Lanjutkan Import (Halaman <?= (int) ($backfillState['next_page'] ?? 1) ?>)</button>
-                                        </form>
-                                    <?php endif; ?>
+                                <div class="task-backfill-toolbar task-backfill-toolbar-secondary">
+                                    <div class="task-backfill-toolbar-main">
+                                        <?php if ($canResumeBackfill): ?>
+                                            <form method="post" action="integrations/github/backfill.php" class="task-inline-form">
+                                                <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+                                                <input type="hidden" name="task_id" value="<?= e($taskId) ?>">
+                                                <input type="hidden" name="backfill_action" value="resume">
+                                                <button class="btn primary task-btn-icon" type="submit">
+                                                    <?= $taskIcon('refresh-cw', 14) ?>
+                                                    <span>Lanjutkan Import (Halaman <?= (int) ($backfillState['next_page'] ?? 1) ?>)</span>
+                                                </button>
+                                            </form>
+                                        <?php endif; ?>
+                                    </div>
                                     <?php if ($canCancelBackfill): ?>
-                                        <form method="post" action="integrations/github/backfill.php">
+                                        <form method="post" action="integrations/github/backfill.php" class="task-inline-form task-backfill-cancel-form">
                                             <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
                                             <input type="hidden" name="task_id" value="<?= e($taskId) ?>">
                                             <input type="hidden" name="backfill_action" value="cancel">
-                                            <button class="btn danger" type="submit">Batalkan</button>
+                                            <button class="btn danger-outline task-btn-icon" type="submit">
+                                                <?= $taskIcon('x-circle', 14) ?>
+                                                <span>Batalkan</span>
+                                            </button>
                                         </form>
                                     <?php endif; ?>
                                 </div>
@@ -605,13 +632,16 @@ if ($error !== '') {
                                     Halaman selesai: <b><?= (int) ($backfillState['pages_completed'] ?? 0) ?></b> ·
                                     Masuk: <b><?= (int) ($backfillState['inserted'] ?? 0) ?></b> ·
                                     Duplikat dilewati: <b><?= (int) ($backfillState['skipped_duplicates'] ?? 0) ?></b> ·
-                                    Unattributed: <b><?= (int) ($backfillState['unattributed'] ?? 0) ?></b> ·
+                                    Belum teridentifikasi: <b><?= (int) ($backfillState['unattributed'] ?? 0) ?></b> ·
                                     Enriched V2: <b><?= (int) ($backfillState['enriched_v2'] ?? 0) ?></b>
                                     <?php if (!empty($backfillState['retry_after_at'])): ?>
-                                        <br><span style="color:#b91c1c;">Rate limit aktif hingga: <code><?= e((string) $backfillState['retry_after_at']) ?></code></span>
+                                        <div class="task-rate-limit-note">
+                                            <?= $taskIcon('clock-3', 13) ?>
+                                            <span>Rate limit aktif hingga: <code><?= e((string) $backfillState['retry_after_at']) ?></code></span>
+                                        </div>
                                     <?php endif; ?>
                                     <?php if (!empty($backfillState['error_code'])): ?>
-                                        <br><span class="muted">Kode status: <code><?= e((string) $backfillState['error_code']) ?></code></span>
+                                        <div class="task-backfill-errcode">Kode status: <code><?= e((string) $backfillState['error_code']) ?></code></div>
                                     <?php endif; ?>
                                 </div>
                             <?php endif; ?>
@@ -624,7 +654,7 @@ if ($error !== '') {
                                     <?php endif; ?>
                                     <?= (int) $backfillPreview['commits_in_page'] ?> commit diperiksa
                                     (<?= (int) $backfillPreview['new_commits_count'] ?> baru, <?= (int) $backfillPreview['already_imported_count'] ?> sudah ada<?= !empty($backfillPreview['has_more']) ? ', hasil partial — masih ada halaman berikutnya' : '' ?>).
-                                    <ul style="margin:8px 0 0 18px; padding:0; line-height:1.6;">
+                                    <ul class="task-backfill-preview-list">
                                         <?php foreach ($backfillPreview['verified_linked'] as $vl): ?>
                                             <li><span class="status-pill success">Terhubung</span> <b><?= e((string) $vl['name']) ?></b> (@<?= e((string) $vl['github_login']) ?> · ID <?= e((string) $vl['github_user_id']) ?>) — <?= (int) $vl['commits'] ?> commit</li>
                                         <?php endforeach; ?>
@@ -635,7 +665,7 @@ if ($error !== '') {
                                             <li><span class="status-pill muted">Bot</span> @<?= e((string) $bt['github_login']) ?> — <?= (int) $bt['commits'] ?> commit (tidak diatribusikan)</li>
                                         <?php endforeach; ?>
                                         <?php if ((int) $backfillPreview['no_verified_author_count'] > 0): ?>
-                                            <li><span class="status-pill muted">Tanpa Author Terverifikasi</span> <?= (int) $backfillPreview['no_verified_author_count'] ?> commit (akan masuk sebagai unattributed)</li>
+                                            <li><span class="status-pill muted">Tanpa Author Terverifikasi</span> <?= (int) $backfillPreview['no_verified_author_count'] ?> commit (akan masuk sebagai belum teridentifikasi)</li>
                                         <?php endif; ?>
                                     </ul>
                                 </div>
@@ -647,9 +677,12 @@ if ($error !== '') {
                 <?php if ($canManageResource): ?>
                     <details class="task-resource-details">
                         <summary class="task-resource-summary">
-                            <?= empty($task['resource_url']) ? $taskIcon('link', 14) . ' <span>Hubungkan Repository GitHub</span>' : $taskIcon('pencil', 14) . ' <span>Ganti Repository GitHub</span>' ?>
+                            <span class="task-summary-left">
+                                <?= empty($task['resource_url']) ? $taskIcon('link', 14) . ' <span>Hubungkan Repository GitHub</span>' : $taskIcon('pencil', 14) . ' <span>Ganti Repository GitHub</span>' ?>
+                            </span>
+                            <span class="task-summary-chevron"><?= $taskIcon('chevron-down', 15) ?></span>
                         </summary>
-                        <form method="post" class="form-grid" style="margin-top:12px;">
+                        <form method="post" class="form-grid task-resource-form">
                             <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
                             <input type="hidden" name="task_id" value="<?= e($taskId) ?>">
                             <input type="hidden" name="action" value="save_resource">
@@ -892,8 +925,16 @@ if ($error !== '') {
                                 <?php foreach ($activities as $actIdx => $act): ?>
                                     <?php
                                     $meta = $act['metadata'];
-                                    $eventTitle = (string) ($meta['event_type'] ?? $meta['action'] ?? 'Aktivitas');
-                                    $description = (string) ($meta['description'] ?? $meta['commit_message'] ?? $meta['document_title'] ?? '');
+                                    $rawEventType = trim((string) ($meta['event_type'] ?? $meta['action'] ?? ''));
+                                    $v1Source = strtolower((string) ($act['source'] ?? ''));
+                                    $description = trim((string) ($meta['description'] ?? $meta['commit_message'] ?? $meta['document_title'] ?? ''));
+                                    if ($rawEventType === '' || in_array(strtolower($rawEventType), ['aktivitas', 'activity'], true)) {
+                                        $eventTitle = $v1Source === 'github'
+                                            ? 'Commit GitHub'
+                                            : ($v1Source === 'gdocs' ? 'Edit Google Docs' : 'Aktivitas Tugas');
+                                    } else {
+                                        $eventTitle = ucwords(str_replace(['_', '-'], ' ', $rawEventType));
+                                    }
                                     $valStatus = strtolower(trim((string) ($meta['validation_status'] ?? '')));
                                     $valReason = $meta['validation_reason'] ?? null;
                                     $reasonDescription = trim((string) ($meta['reason_description'] ?? ''));
@@ -968,7 +1009,7 @@ if ($error !== '') {
                                             </div>
                                         </td>
                                     </tr>
-                                    <tr id="<?= e($v1DetailId) ?>" class="v1-detail-row" data-v1-detail-for="<?= e($v1DetailId) ?>">
+                                    <tr id="<?= e($v1DetailId) ?>" class="v1-detail-row" data-v1-detail-for="<?= e($v1DetailId) ?>" hidden>
                                         <td colspan="7">
                                             <div class="v1-detail-box">
                                                 <div>
@@ -1003,8 +1044,16 @@ if ($error !== '') {
                         <?php foreach ($activities as $actIdx => $act): ?>
                             <?php
                             $meta = $act['metadata'];
-                            $eventTitle = (string) ($meta['event_type'] ?? $meta['action'] ?? 'Aktivitas');
-                            $description = (string) ($meta['description'] ?? $meta['commit_message'] ?? $meta['document_title'] ?? '');
+                            $rawEventType = trim((string) ($meta['event_type'] ?? $meta['action'] ?? ''));
+                            $v1Source = strtolower((string) ($act['source'] ?? ''));
+                            $description = trim((string) ($meta['description'] ?? $meta['commit_message'] ?? $meta['document_title'] ?? ''));
+                            if ($rawEventType === '' || in_array(strtolower($rawEventType), ['aktivitas', 'activity'], true)) {
+                                $eventTitle = $v1Source === 'github'
+                                    ? 'Commit GitHub'
+                                    : ($v1Source === 'gdocs' ? 'Edit Google Docs' : 'Aktivitas Tugas');
+                            } else {
+                                $eventTitle = ucwords(str_replace(['_', '-'], ' ', $rawEventType));
+                            }
                             $valStatus = strtolower(trim((string) ($meta['validation_status'] ?? '')));
                             $valReason = $meta['validation_reason'] ?? null;
                             $reasonDescription = trim((string) ($meta['reason_description'] ?? ''));
@@ -1045,7 +1094,7 @@ if ($error !== '') {
                                     <span>Detail Validasi</span>
                                     <?= $taskIcon('chevron-down', 14) ?>
                                 </button>
-                                <div id="<?= e($v1MobDetailId) ?>" class="v1-mobile-detail">
+                                <div id="<?= e($v1MobDetailId) ?>" class="v1-mobile-detail" hidden>
                                     <div class="v1-detail-text <?= $isValid ? 'is-valid' : 'is-invalid' ?>">
                                         <?= $isValid ? $taskIcon('check-circle', 14) : $taskIcon('x-circle', 14) ?>
                                         <span><?= e($auditReasonText) ?></span>
@@ -1146,74 +1195,5 @@ if ($error !== '') {
         </section>
     <?php endif; ?>
 </div>
-
-<script>
-function fsToggleV1Detail(detailId, triggerEl) {
-    var el = document.getElementById(detailId);
-    if (!el) return;
-    var isOpen = el.classList.toggle('open');
-    if (triggerEl && typeof triggerEl.setAttribute === 'function') {
-        triggerEl.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
-    }
-}
-
-(function () {
-    var bar = document.querySelector('[data-v1-filter-bar]');
-    if (!bar) return;
-    var memberSel = bar.querySelector('[data-v1-filter="member"]');
-    var sourceSel = bar.querySelector('[data-v1-filter="source"]');
-    var statusSel = bar.querySelector('[data-v1-filter="status"]');
-    var resetBtn = bar.querySelector('[data-v1-filter-reset]');
-    var countEl = bar.querySelector('[data-v1-filter-count]');
-    var rows = Array.prototype.slice.call(document.querySelectorAll('[data-v1-row]'));
-    var cards = Array.prototype.slice.call(document.querySelectorAll('[data-v1-card]'));
-
-    function applyV1Filter() {
-        var m = memberSel ? memberSel.value : 'all';
-        var s = sourceSel ? sourceSel.value : 'all';
-        var st = statusSel ? statusSel.value : 'all';
-        var visible = 0;
-
-        rows.forEach(function (row) {
-            var match = (m === 'all' || row.dataset.member === m)
-                && (s === 'all' || row.dataset.source === s)
-                && (st === 'all' || row.dataset.status === st);
-            row.style.display = match ? '' : 'none';
-            var det = document.getElementById(row.dataset.detailId || '');
-            if (det && !match) {
-                det.classList.remove('open');
-                det.style.display = 'none';
-            } else if (det && match) {
-                det.style.display = '';
-            }
-            if (match) visible++;
-        });
-
-        cards.forEach(function (card) {
-            var match = (m === 'all' || card.dataset.member === m)
-                && (s === 'all' || card.dataset.source === s)
-                && (st === 'all' || card.dataset.status === st);
-            card.style.display = match ? '' : 'none';
-        });
-
-        if (countEl) {
-            countEl.textContent = visible + ' aktivitas ditampilkan';
-        }
-    }
-
-    [memberSel, sourceSel, statusSel].forEach(function (el) {
-        if (el) el.addEventListener('change', applyV1Filter);
-    });
-
-    if (resetBtn) {
-        resetBtn.addEventListener('click', function () {
-            if (memberSel) memberSel.value = 'all';
-            if (sourceSel) sourceSel.value = 'all';
-            if (statusSel) statusSel.value = 'all';
-            applyV1Filter();
-        });
-    }
-})();
-</script>
 
 <?php layout_end(); ?>

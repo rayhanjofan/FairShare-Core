@@ -1119,3 +1119,88 @@ function toast(message) {
     });
   }
 })();
+
+// Task Detail: WEI V1 expandable validation detail toggle & client-side filter
+window.fsToggleV1Detail = function (detailId, triggerEl) {
+  const el = document.getElementById(detailId);
+  if (!el) return;
+  const isOpen = !el.classList.contains("open");
+  el.classList.toggle("open", isOpen);
+  if (isOpen) {
+    el.removeAttribute("hidden");
+  } else {
+    el.setAttribute("hidden", "");
+  }
+  if (triggerEl && typeof triggerEl.setAttribute === "function") {
+    triggerEl.setAttribute("aria-expanded", isOpen ? "true" : "false");
+    triggerEl.classList.toggle("is-active", isOpen);
+  }
+};
+
+document.addEventListener("DOMContentLoaded", () => {
+  const bar = document.querySelector("[data-v1-filter-bar]");
+  if (!bar) return;
+  const memberSel = bar.querySelector('[data-v1-filter="member"]');
+  const sourceSel = bar.querySelector('[data-v1-filter="source"]');
+  const statusSel = bar.querySelector('[data-v1-filter="status"]');
+  const resetBtn = bar.querySelector("[data-v1-filter-reset]");
+  const countEl = bar.querySelector("[data-v1-filter-count]");
+  const rows = Array.from(document.querySelectorAll("[data-v1-row]"));
+  const cards = Array.from(document.querySelectorAll("[data-v1-card]"));
+
+  const applyV1Filter = () => {
+    const m = memberSel ? memberSel.value : "all";
+    const s = sourceSel ? sourceSel.value : "all";
+    const st = statusSel ? statusSel.value : "all";
+    let visible = 0;
+
+    rows.forEach((row) => {
+      const match =
+        (m === "all" || row.dataset.member === m) &&
+        (s === "all" || row.dataset.source === s) &&
+        (st === "all" || row.dataset.status === st);
+      row.style.display = match ? "" : "none";
+      const det = document.getElementById(row.dataset.detailId || "");
+      if (det) {
+        if (!match) {
+          det.classList.remove("open");
+          det.setAttribute("hidden", "");
+          det.style.display = "none";
+          const btn = row.querySelector(".v1-detail-btn");
+          if (btn) {
+            btn.setAttribute("aria-expanded", "false");
+            btn.classList.remove("is-active");
+          }
+        } else {
+          det.style.display = "";
+        }
+      }
+      if (match) visible++;
+    });
+
+    cards.forEach((card) => {
+      const match =
+        (m === "all" || card.dataset.member === m) &&
+        (s === "all" || card.dataset.source === s) &&
+        (st === "all" || card.dataset.status === st);
+      card.style.display = match ? "" : "none";
+    });
+
+    if (countEl) {
+      countEl.textContent = `${visible} aktivitas ditampilkan`;
+    }
+  };
+
+  [memberSel, sourceSel, statusSel].forEach((el) => {
+    if (el) el.addEventListener("change", applyV1Filter);
+  });
+
+  if (resetBtn) {
+    resetBtn.addEventListener("click", () => {
+      if (memberSel) memberSel.value = "all";
+      if (sourceSel) sourceSel.value = "all";
+      if (statusSel) statusSel.value = "all";
+      applyV1Filter();
+    });
+  }
+});
