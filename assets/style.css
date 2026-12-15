@@ -11631,3 +11631,179 @@ tbody tr:hover .sticky-col {
   color: var(--task-progress-text);
   border: 1px solid var(--task-progress-border);
 }
+
+/* ==========================================================================
+   WBS GROUP NAME BADGE — DARK MODE BACKGROUND REFINEMENT
+   Scoped strictly to .kanban-card-badges .pill.blue-pill (preserves Light Mode & text color)
+   ========================================================================== */
+:root[data-theme="dark"] .kanban-card-badges .pill.blue-pill {
+  background: var(--task-progress-bg);
+  border: 1px solid var(--task-progress-border);
+}
+
+/* ==========================================================================
+   KONTRIBUSI SAYA UI/UX REFINEMENT V2 (16 COMPONENTS)
+   Theme-Aware Badges, Stat Icons, Empty State & History Pills
+   Reuses existing FairShare design tokens; preserves Light Mode except #9 & #11
+   ========================================================================== */
+
+/* 1. Konteks Aktif: Badge "WEI V1 Resmi" (Dark Mode) */
+:root[data-theme="dark"] .contrib-context-title .pill.purple {
+  background: var(--classes-badge-bg);
+  color: var(--classes-badge-text);
+  border: 1px solid var(--classes-badge-border);
+}
+
+/* 2, 4, 6, 8. Ringkasan Kontribusi Saya: 4 Stat Icon Badges (Dark Mode) */
+:root[data-theme="dark"] .contrib-kpi-grid .stat-icon.violet {
+  background: var(--classes-badge-bg);
+  color: #c4bcff;
+  border: 1px solid var(--classes-badge-border);
+}
+
+:root[data-theme="dark"] .contrib-kpi-grid .stat-icon.blue {
+  background: var(--task-progress-bg);
+  color: var(--task-progress-text);
+  border: 1px solid var(--task-progress-border);
+}
+
+:root[data-theme="dark"] .contrib-kpi-grid .stat-icon.green {
+  background: var(--task-done-bg);
+  color: var(--task-done-text);
+  border: 1px solid var(--task-done-border);
+}
+
+:root[data-theme="dark"] .contrib-kpi-grid .stat-icon.orange {
+  background: var(--task-review-bg);
+  color: var(--task-review-text);
+  border: 1px solid var(--task-review-border);
+}
+
+/* 3, 5, 7. Ringkasan Kontribusi Saya: Status Pills (Dark Mode) */
+:root[data-theme="dark"] .contrib-kpi-grid .pill.purple {
+  background: var(--classes-badge-bg);
+  color: var(--classes-badge-text);
+  border: 1px solid var(--classes-badge-border);
+}
+
+:root[data-theme="dark"] .contrib-kpi-grid .pill.waiting {
+  background: var(--task-review-bg);
+  color: var(--task-review-text);
+  border: 1px solid var(--task-review-border);
+}
+
+:root[data-theme="dark"] .contrib-kpi-grid .pill.blue-pill {
+  background: var(--task-progress-bg);
+  color: var(--task-progress-text);
+  border: 1px solid var(--task-progress-border);
+}
+
+:root[data-theme="dark"] .contrib-kpi-grid .pill.green-pill {
+  background: var(--task-done-bg);
+  color: var(--task-done-text);
+  border: 1px solid var(--task-done-border);
+}
+
+/* 9. Status Audit Aktivitas: Badge "2 total aktivitas" (Light & Dark Mode — selaras 1 kelas / 1 total) */
+.contrib-audit-section .counter {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: var(--classes-badge-bg);
+  color: var(--classes-badge-text);
+  border: 1px solid var(--classes-badge-border);
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+/* 10. Perbandingan Kontribusi Anggota: Badge "5 tugas dinilai" (Dark Mode) */
+:root[data-theme="dark"] .contrib-comparison-panel .panel-heading .status-badge.good {
+  background: var(--task-done-bg);
+  color: var(--task-done-text);
+  border: 1px solid var(--task-done-border);
+}
+
+:root[data-theme="dark"] .contrib-comparison-panel .panel-heading .status-badge.waiting {
+  background: var(--task-review-bg);
+  color: var(--task-review-text);
+  border: 1px solid var(--task-review-border);
+}
+
+/* 11. Tren Kontribusi Saya: Badge "7 hari terakhir" (Light & Dark Mode — bentuk dipertahankan) */
+.contrib-trend-grid .chart-panel .counter {
+  background: var(--classes-badge-bg);
+  color: var(--classes-badge-text);
+  border: 1px solid var(--classes-badge-border);
+  font-weight: 700;
+}
+
+:root[data-theme="dark"] .contrib-trend-grid .chart-panel .counter {
+  background: var(--surface-soft);
+  color: #e2e8f0;
+  border: 1px solid var(--border);
+}
+
+/* 12. Tren Kontribusi Saya: Empty State Icon & Typography (Dark Mode) */
+:root[data-theme="dark"] .contrib-chart-empty .empty-icon {
+  background: var(--classes-badge-bg);
+  color: #c4bcff;
+  border: 1px solid var(--classes-badge-border);
+}
+
+:root[data-theme="dark"] .contrib-chart-empty b {
+  color: var(--ink);
+}
+
+:root[data-theme="dark"] .contrib-chart-empty p {
+  color: var(--muted);
+}
+
+/* 13. Perbandingan Kontribusi Anggota: Badge "Anda" (Dark Mode) */
+:root[data-theme="dark"] .contrib-comparison-panel .contrib-you-badge {
+  background: var(--classes-badge-bg);
+  color: var(--classes-badge-text);
+  border: 1px solid var(--classes-badge-border);
+}
+
+/* 14. Riwayat Aktivitas Saya: Status Validasi Badges (Dark Mode) */
+:root[data-theme="dark"] .contrib-history-panel .status-badge.good {
+  background: var(--task-done-bg);
+  color: var(--task-done-text);
+  border: 1px solid var(--task-done-border);
+}
+
+:root[data-theme="dark"] .contrib-history-panel .status-badge.waiting {
+  background: var(--task-review-bg);
+  color: var(--task-review-text);
+  border: 1px solid var(--task-review-border);
+}
+
+:root[data-theme="dark"] .contrib-history-panel .status-badge.danger {
+  background: #3a1926;
+  color: #fda4af;
+  border: 1px solid #6e2b44;
+}
+
+/* 15. Riwayat Aktivitas Saya: Badge Sumber Google Docs & GitHub (Dark Mode) */
+:root[data-theme="dark"] .contrib-history-panel .contrib-source-pill.is-gdocs {
+  background: var(--task-progress-bg);
+  color: #7dd3fc;
+  border: 1px solid var(--task-progress-border);
+}
+
+:root[data-theme="dark"] .contrib-history-panel .contrib-source-pill.is-github {
+  background: var(--classes-badge-bg);
+  color: #c4b5fd;
+  border: 1px solid var(--classes-badge-border);
+}
+
+/* 16. Catatan Telemetri Uji: Badge "Uji Mandiri" (Dark Mode) */
+:root[data-theme="dark"] .task-create-panel .panel-heading .status-badge.waiting {
+  background: var(--task-review-bg);
+  color: var(--task-review-text);
+  border: 1px solid var(--task-review-border);
+}
