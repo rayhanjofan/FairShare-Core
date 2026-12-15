@@ -1156,64 +1156,132 @@ document.addEventListener("DOMContentLoaded", () => {
   const statusSel = bar.querySelector('[data-v1-filter="status"]');
   const resetBtn = bar.querySelector("[data-v1-filter-reset]");
   const countEl = bar.querySelector("[data-v1-filter-count]");
+
+  const pag = document.querySelector("[data-v1-pagination]");
+  const pageInfoEl = pag ? pag.querySelector("[data-v1-page-info]") : null;
+  const pageSizeSel = pag ? pag.querySelector("[data-v1-page-size]") : null;
+  const prevBtn = pag ? pag.querySelector("[data-v1-page-prev]") : null;
+  const nextBtn = pag ? pag.querySelector("[data-v1-page-next]") : null;
+  const pageIndicatorEl = pag ? pag.querySelector("[data-v1-page-indicator]") : null;
+
   const rows = Array.from(document.querySelectorAll("[data-v1-row]"));
   const cards = Array.from(document.querySelectorAll("[data-v1-card]"));
+  let currentPage = 1;
 
-  const applyV1Filter = () => {
+  const closeAllDetails = () => {
+    document.querySelectorAll(".v1-detail-row.open, .v1-mobile-detail.open").forEach((det) => {
+      det.classList.remove("open");
+      det.setAttribute("hidden", "");
+    });
+    document.querySelectorAll(".v1-detail-btn[aria-expanded='true'], .v1-mobile-toggle[aria-expanded='true']").forEach((btn) => {
+      btn.setAttribute("aria-expanded", "false");
+      btn.classList.remove("is-active");
+    });
+  };
+
+  const renderV1View = () => {
     const m = memberSel ? memberSel.value : "all";
     const s = sourceSel ? sourceSel.value : "all";
     const st = statusSel ? statusSel.value : "all";
-    let visible = 0;
 
-    rows.forEach((row) => {
+    closeAllDetails();
+
+    const matchedIndices = [];
+    rows.forEach((row, idx) => {
       const match =
         (m === "all" || row.dataset.member === m) &&
         (s === "all" || row.dataset.source === s) &&
         (st === "all" || row.dataset.status === st);
-      row.style.display = match ? "" : "none";
-      const det = document.getElementById(row.dataset.detailId || "");
-      if (det) {
-        if (!match) {
-          det.classList.remove("open");
-          det.setAttribute("hidden", "");
-          det.style.display = "none";
-          const btn = row.querySelector(".v1-detail-btn");
-          if (btn) {
-            btn.setAttribute("aria-expanded", "false");
-            btn.classList.remove("is-active");
-          }
-        } else {
-          det.style.display = "";
-        }
-      }
-      if (match) visible++;
+      if (match) matchedIndices.push(idx);
     });
 
-    cards.forEach((card) => {
-      const match =
-        (m === "all" || card.dataset.member === m) &&
-        (s === "all" || card.dataset.source === s) &&
-        (st === "all" || card.dataset.status === st);
-      card.style.display = match ? "" : "none";
+    const totalMatched = matchedIndices.length;
+    const rawSize = pageSizeSel ? pageSizeSel.value : "10";
+    const perPage = rawSize === "all" ? Math.max(1, totalMatched) : Math.max(1, parseInt(rawSize, 10) || 10);
+    const totalPages = Math.max(1, Math.ceil(totalMatched / perPage));
+    if (currentPage > totalPages) currentPage = totalPages;
+    if (currentPage < 1) currentPage = 1;
+
+    const startIdx = (currentPage - 1) * perPage;
+    const endIdx = Math.min(totalMatched, startIdx + perPage);
+    const visibleSet = new Set(matchedIndices.slice(startIdx, endIdx));
+
+    rows.forEach((row, idx) => {
+      const isShown = visibleSet.has(idx);
+      row.style.display = isShown ? "" : "none";
+      const det = document.getElementById(row.dataset.detailId || "");
+      if (det) {
+        det.style.display = isShown ? "" : "none";
+      }
+    });
+
+    cards.forEach((card, idx) => {
+      card.style.display = visibleSet.has(idx) ? "" : "none";
     });
 
     if (countEl) {
-      countEl.textContent = `${visible} aktivitas ditampilkan`;
+      countEl.textContent = `${totalMatched} aktivitas ditampilkan`;
+    }
+    if (pageInfoEl) {
+      pageInfoEl.textContent =
+        totalMatched === 0
+          ? "Tidak ada aktivitas yang sesuai filter"
+          : `Menampilkan ${startIdx + 1}–${endIdx} dari ${totalMatched} aktivitas`;
+    }
+    if (pageIndicatorEl) {
+      pageIndicatorEl.textContent = `Hal ${currentPage} / ${totalPages}`;
+    }
+    if (prevBtn) {
+      prevBtn.disabled = currentPage <= 1;
+    }
+    if (nextBtn) {
+      nextBtn.disabled = currentPage >= totalPages || totalMatched === 0;
     }
   };
 
   [memberSel, sourceSel, statusSel].forEach((el) => {
-    if (el) el.addEventListener("change", applyV1Filter);
+    if (el) {
+      el.addEventListener("change", () => {
+        currentPage = 1;
+        renderV1View();
+      });
+    }
   });
+
+  if (pageSizeSel) {
+    pageSizeSel.addEventListener("change", () => {
+      currentPage = 1;
+      renderV1View();
+    });
+  }
+
+  if (prevBtn) {
+    prevBtn.addEventListener("click", () => {
+      if (currentPage > 1) {
+        currentPage -= 1;
+        renderV1View();
+      }
+    });
+  }
+
+  if (nextBtn) {
+    nextBtn.addEventListener("click", () => {
+      currentPage += 1;
+      renderV1View();
+    });
+  }
 
   if (resetBtn) {
     resetBtn.addEventListener("click", () => {
       if (memberSel) memberSel.value = "all";
       if (sourceSel) sourceSel.value = "all";
       if (statusSel) statusSel.value = "all";
-      applyV1Filter();
+      currentPage = 1;
+      renderV1View();
     });
   }
+
+  renderV1View();
 });
 
 // Class Detail: Sync Project Manager select with Initial Members checklist

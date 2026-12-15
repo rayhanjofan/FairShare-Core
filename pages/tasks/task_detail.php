@@ -231,6 +231,8 @@ $taskIcon = static function (string $name, int $size = 18): string {
         'link' => '<svg ' . $attrs . '><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>',
         'pencil' => '<svg ' . $attrs . '><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>',
         'chevron-down' => '<svg ' . $attrs . '><path d="m6 9 6 6 6-6"/></svg>',
+        'chevron-left' => '<svg ' . $attrs . '><path d="m15 18-6-6 6-6"/></svg>',
+        'chevron-right' => '<svg ' . $attrs . '><path d="m9 18 6-6-6-6"/></svg>',
         default => '<svg ' . $attrs . '><circle cx="12" cy="12" r="9"/></svg>',
     };
 };
@@ -1175,6 +1177,33 @@ if ($error !== '') {
                                 </div>
                             </article>
                         <?php endforeach; ?>
+                    </div>
+
+                    <div class="v1-pagination" data-v1-pagination>
+                        <div class="v1-pagination-left">
+                            <span class="v1-pagination-info" data-v1-page-info>
+                                Menampilkan 1–<?= min(10, count($activities)) ?> dari <?= count($activities) ?> aktivitas
+                            </span>
+                            <label class="v1-page-size-label">
+                                <span>Tampilkan</span>
+                                <select data-v1-page-size aria-label="Jumlah aktivitas per halaman">
+                                    <option value="10" selected>10</option>
+                                    <option value="25">25</option>
+                                    <option value="all">Semua</option>
+                                </select>
+                            </label>
+                        </div>
+                        <div class="v1-pagination-controls">
+                            <button type="button" class="btn secondary small v1-page-btn" data-v1-page-prev disabled>
+                                <?= $taskIcon('chevron-left', 14) ?>
+                                <span>Sebelumnya</span>
+                            </button>
+                            <span class="v1-page-indicator" data-v1-page-indicator>Hal 1 / <?= max(1, (int) ceil(count($activities) / 10)) ?></span>
+                            <button type="button" class="btn secondary small v1-page-btn" data-v1-page-next <?= count($activities) <= 10 ? 'disabled' : '' ?>>
+                                <span>Berikutnya</span>
+                                <?= $taskIcon('chevron-right', 14) ?>
+                            </button>
+                        </div>
                     </div>
                 <?php endif; ?>
             </div>
