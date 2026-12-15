@@ -39,16 +39,33 @@ function fs_v2_monitor_status_badge(string $status, string $label = ''): string
 }
 
 /**
+ * Kembalikan ikon SVG Lucide outline untuk UI V2 Event Activity Monitor.
+ */
+function fs_v2_icon_svg(string $name, int $size = 16): string
+{
+    $attrs = 'viewBox="0 0 24 24" width="' . $size . '" height="' . $size . '" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"';
+    return match ($name) {
+        'activity' => '<svg ' . $attrs . '><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>',
+        'info' => '<svg ' . $attrs . '><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>',
+        'alert-triangle' => '<svg ' . $attrs . '><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>',
+        'filter' => '<svg ' . $attrs . '><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>',
+        'eye' => '<svg ' . $attrs . '><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>',
+        'chevron-down' => '<svg ' . $attrs . '><path d="m6 9 6 6 6-6"/></svg>',
+        default => '<svg ' . $attrs . '><circle cx="12" cy="12" r="9"/></svg>',
+    };
+}
+
+/**
  * Kembalikan badge HTML untuk status atribusi identitas (terpisah dari status V2).
  */
 function fs_v2_monitor_attribution_badge(bool $isUnattributed, string $contributorName): string
 {
     if ($isUnattributed) {
         return '<span class="fs-v2-attr fs-v2-attr--unattributed">Unattributed</span>'
-            . '<div style="font-size:10px; color:#94A3B8; margin-top:2px;">Identitas belum terverifikasi</div>';
+            . '<div class="fs-v2-attr-sub">Identitas belum terverifikasi</div>';
     }
     return '<span class="fs-v2-attr fs-v2-attr--attributed">Attributed</span>'
-        . '<div style="margin-top:2px;"><b>' . e($contributorName) . '</b></div>';
+        . '<div class="fs-v2-attr-name"><b>' . e($contributorName) . '</b></div>';
 }
 
 /**
@@ -168,399 +185,74 @@ function fs_render_v2_event_monitor_panel(array $allEvents, array $queryParams, 
 
     ob_start();
     ?>
-    <style>
-        .fs-v2-monitor {
-            font-family: Manrope, "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
-            background: #0B0F19;
-            color: #E2E8F0;
-            border: 1px solid rgba(139, 92, 246, 0.28);
-            border-radius: 14px;
-            padding: 20px;
-            margin-top: 20px;
-            box-shadow: 0 14px 36px rgba(2, 6, 23, 0.35);
-        }
-        .fs-v2-monitor-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: flex-start;
-            flex-wrap: wrap;
-            gap: 12px;
-            margin-bottom: 14px;
-        }
-        .fs-v2-monitor-title {
-            font-size: 16px;
-            font-weight: 800;
-            color: #F8FAFC;
-            letter-spacing: -0.01em;
-        }
-        .fs-v2-monitor-sub {
-            font-size: 12px;
-            color: #94A3B8;
-            margin-top: 3px;
-        }
-        .fs-v2-disclaimer {
-            background: rgba(139, 92, 246, 0.12);
-            border: 1px solid rgba(139, 92, 246, 0.35);
-            color: #DDD6FE;
-            padding: 10px 14px;
-            border-radius: 10px;
-            font-size: 12px;
-            margin-bottom: 14px;
-            display: flex;
-            align-items: center;
-            gap: 8px;
-        }
-        .fs-v2-limit-notice {
-            background: rgba(245, 158, 11, 0.12);
-            border: 1px solid rgba(245, 158, 11, 0.35);
-            color: #FDE68A;
-            padding: 9px 14px;
-            border-radius: 10px;
-            font-size: 12px;
-            margin-bottom: 14px;
-        }
-        .fs-v2-view-tabs {
-            display: inline-flex;
-            background: #111827;
-            border: 1px solid #1E293B;
-            border-radius: 10px;
-            padding: 3px;
-            gap: 4px;
-            flex-wrap: wrap;
-        }
-        .fs-v2-view-tab {
-            padding: 6px 12px;
-            border-radius: 7px;
-            font-size: 12px;
-            font-weight: 600;
-            color: #94A3B8;
-            text-decoration: none;
-            transition: all 0.15s ease;
-        }
-        .fs-v2-view-tab.active {
-            background: #7C3AED;
-            color: #FFFFFF;
-        }
-        .fs-v2-kpi-row {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-            gap: 10px;
-            margin-bottom: 16px;
-        }
-        .fs-v2-kpi {
-            background: #111827;
-            border: 1px solid #1E293B;
-            border-radius: 10px;
-            padding: 10px 12px;
-        }
-        .fs-v2-kpi-label {
-            font-size: 9px;
-            font-weight: 800;
-            text-transform: uppercase;
-            letter-spacing: 0.07em;
-            color: #94A3B8;
-        }
-        .fs-v2-kpi-foot {
-            font-size: 10px;
-            color: #64748B;
-            margin-top: 2px;
-        }
-        .fs-v2-kpi-val {
-            font-size: 18px;
-            font-weight: 800;
-            margin-top: 2px;
-            color: #F8FAFC;
-        }
-        .fs-v2-filter-bar {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
-            gap: 10px;
-            background: #111827;
-            border: 1px solid #1E293B;
-            border-radius: 10px;
-            padding: 12px;
-            margin-bottom: 14px;
-            align-items: end;
-        }
-        .fs-v2-filter-bar label {
-            display: block;
-            font-size: 11px;
-            font-weight: 600;
-            color: #94A3B8;
-            margin-bottom: 4px;
-        }
-        .fs-v2-filter-bar select,
-        .fs-v2-filter-bar input[type="date"] {
-            width: 100%;
-            box-sizing: border-box;
-            background: #0B0F19;
-            color: #F1F5F9;
-            border: 1px solid #334155;
-            border-radius: 8px;
-            padding: 6px 9px;
-            font-size: 12px;
-        }
-        .fs-v2-filter-actions {
-            display: flex;
-            gap: 8px;
-            align-items: center;
-            flex-wrap: wrap;
-        }
-        .fs-v2-btn-primary {
-            background: #7C3AED;
-            color: #FFFFFF;
-            border: 1px solid #8B5CF6;
-            border-radius: 8px;
-            padding: 7px 14px;
-            font-size: 12px;
-            font-weight: 600;
-            cursor: pointer;
-        }
-        .fs-v2-btn-secondary {
-            background: #1E293B;
-            color: #CBD5E1;
-            border: 1px solid #334155;
-            border-radius: 8px;
-            padding: 7px 12px;
-            font-size: 12px;
-            font-weight: 600;
-            text-decoration: none;
-            cursor: pointer;
-        }
-        .fs-v2-scroll-hint {
-            display: none;
-            font-size: 11px;
-            color: #A78BFA;
-            margin-bottom: 6px;
-        }
-        .fs-v2-table-wrap {
-            overflow-x: auto;
-            -webkit-overflow-scrolling: touch;
-            border: 1px solid #1E293B;
-            border-radius: 10px;
-            background: #0F172A;
-        }
-        .fs-v2-table {
-            width: 100%;
-            min-width: 920px;
-            border-collapse: collapse;
-            font-size: 12px;
-            text-align: left;
-        }
-        .fs-v2-table th {
-            background: #111827;
-            color: #94A3B8;
-            font-size: 11px;
-            font-weight: 700;
-            text-transform: uppercase;
-            letter-spacing: 0.04em;
-            padding: 10px 12px;
-            border-bottom: 1px solid #1E293B;
-            white-space: nowrap;
-        }
-        .fs-v2-table td {
-            padding: 10px 12px;
-            border-bottom: 1px solid rgba(30, 41, 59, 0.8);
-            vertical-align: top;
-            color: #E2E8F0;
-        }
-        .fs-v2-row-clickable {
-            cursor: pointer;
-            transition: background 0.12s ease;
-        }
-        .fs-v2-row-clickable:hover {
-            background: rgba(139, 92, 246, 0.08);
-        }
-        .fs-v2-detail-row {
-            display: none;
-            background: #090D16;
-        }
-        .fs-v2-detail-row.open {
-            display: table-row;
-        }
-        .fs-v2-detail-box {
-            padding: 12px 14px;
-            border-left: 3px solid #8B5CF6;
-            background: #111827;
-            border-radius: 8px;
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-            gap: 12px;
-        }
-        .fs-v2-detail-label {
-            font-size: 10px;
-            font-weight: 700;
-            text-transform: uppercase;
-            color: #94A3B8;
-            margin-bottom: 4px;
-        }
-        .fs-v2-attr {
-            display: inline-block;
-            padding: 2px 7px;
-            border-radius: 999px;
-            font-size: 10px;
-            font-weight: 700;
-            letter-spacing: 0.02em;
-        }
-        .fs-v2-attr--attributed {
-            background: rgba(56, 189, 248, 0.14);
-            color: #7DD3FC;
-            border: 1px solid rgba(56, 189, 248, 0.35);
-        }
-        .fs-v2-attr--unattributed {
-            background: rgba(245, 158, 11, 0.16);
-            color: #FCD34D;
-            border: 1px solid rgba(245, 158, 11, 0.4);
-        }
-        .fs-v2-badge {
-            display: inline-block;
-            padding: 3px 8px;
-            border-radius: 999px;
-            font-size: 11px;
-            font-weight: 700;
-            white-space: nowrap;
-        }
-        .fs-v2-badge--valid { background: rgba(45, 212, 191, 0.16); color: #2DD4BF; border: 1px solid rgba(45, 212, 191, 0.4); }
-        .fs-v2-badge--consolidated { background: rgba(245, 158, 11, 0.16); color: #FBBF24; border: 1px solid rgba(245, 158, 11, 0.4); }
-        .fs-v2-badge--rejected { background: rgba(248, 113, 113, 0.16); color: #F87171; border: 1px solid rgba(248, 113, 113, 0.4); }
-        .fs-v2-badge--pending { background: rgba(148, 163, 184, 0.16); color: #CBD5E1; border: 1px solid rgba(148, 163, 184, 0.35); }
-        .fs-v2-badge--legacy { background: rgba(100, 116, 139, 0.2); color: #94A3B8; border: 1px solid rgba(100, 116, 139, 0.4); }
-        .fs-v2-conf {
-            display: inline-block;
-            font-size: 10px;
-            font-weight: 600;
-            padding: 2px 6px;
-            border-radius: 6px;
-            margin-top: 4px;
-        }
-        .fs-v2-conf--high { background: rgba(45, 212, 191, 0.12); color: #5EEAD4; }
-        .fs-v2-conf--medium { background: rgba(139, 92, 246, 0.15); color: #C4B5FD; }
-        .fs-v2-conf--session { background: rgba(245, 158, 11, 0.15); color: #FCD34D; }
-        .fs-v2-conf--low, .fs-v2-conf--none { background: rgba(148, 163, 184, 0.12); color: #94A3B8; }
-        .fs-v2-flag {
-            display: inline-block;
-            background: rgba(139, 92, 246, 0.18);
-            color: #DDD6FE;
-            border: 1px solid rgba(139, 92, 246, 0.35);
-            border-radius: 6px;
-            padding: 2px 6px;
-            font-size: 10px;
-            margin: 2px 4px 2px 0;
-        }
-        .fs-v2-progress-wrap {
-            min-width: 145px;
-        }
-        .fs-v2-progress-track {
-            height: 7px;
-            width: 100%;
-            background: #1E293B;
-            border-radius: 999px;
-            overflow: hidden;
-        }
-        .fs-v2-progress-fill {
-            height: 100%;
-            border-radius: 999px;
-        }
-        .fs-v2-bar-fill--valid { background: linear-gradient(90deg, #2DD4BF, #14B8A6); }
-        .fs-v2-bar-fill--consolidated { background: #F59E0B; }
-        .fs-v2-bar-fill--rejected { background: #EF4444; }
-        .fs-v2-bar-fill--muted { background: #475569; }
-        .fs-v2-progress-text {
-            display: block;
-            font-size: 11px;
-            color: #CBD5E1;
-            margin-top: 4px;
-            font-weight: 600;
-            white-space: nowrap;
-        }
-        .fs-v2-pagination {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            flex-wrap: wrap;
-            gap: 10px;
-            margin-top: 14px;
-            font-size: 12px;
-            color: #94A3B8;
-        }
-        .fs-v2-empty {
-            padding: 28px;
-            text-align: center;
-            color: #94A3B8;
-            background: #111827;
-            border: 1px dashed #334155;
-            border-radius: 10px;
-        }
-        @media (max-width: 960px) {
-            .fs-v2-scroll-hint {
-                display: block;
-            }
-        }
-        @media (max-width: 640px) {
-            .fs-v2-monitor {
-                padding: 14px;
-            }
-            .fs-v2-filter-bar {
-                grid-template-columns: 1fr;
-            }
-            .fs-v2-detail-box {
-                grid-template-columns: 1fr;
-                max-width: calc(100vw - 60px);
-            }
-        }
-    </style>
-
     <section id="v2-event-monitor" class="fs-v2-monitor">
         <div class="fs-v2-monitor-header">
-            <div>
-                <div class="fs-v2-monitor-title">V2 Event Activity Monitor</div>
-                <div class="fs-v2-monitor-sub">Audit transparan per event dan per sesi aktivitas berdasarkan metadata <code>_fairshare_validation_v2</code>.</div>
+            <div class="fs-v2-monitor-heading">
+                <div class="fs-v2-monitor-title">
+                    <?= fs_v2_icon_svg('activity', 18) ?>
+                    <span>V2 Event Activity Monitor</span>
+                </div>
+                <div class="fs-v2-monitor-sub">Audit aktivitas per event dan per sesi aktivitas pada evaluasi eksperimental Shadow V2.</div>
             </div>
-            <div class="fs-v2-view-tabs" role="tablist" aria-label="Mode tampilan V2">
-                <a class="fs-v2-view-tab <?= $viewMode === 'events' ? 'active' : '' ?>" href="<?= e($buildUrl(['v2_view' => 'events', 'v2_page' => '1'])) ?>">
-                    Tampilan per Event
-                </a>
-                <a class="fs-v2-view-tab <?= $viewMode === 'sessions' ? 'active' : '' ?>" href="<?= e($buildUrl(['v2_view' => 'sessions', 'v2_page' => '1'])) ?>">
-                    Tampilan per Sesi Aktivitas
-                </a>
+            <div class="fs-v2-view-control">
+                <div class="fs-v2-view-tabs" role="tablist" aria-label="Mode tampilan V2">
+                    <a class="fs-v2-view-tab <?= $viewMode === 'events' ? 'active' : '' ?>"
+                       role="tab"
+                       aria-selected="<?= $viewMode === 'events' ? 'true' : 'false' ?>"
+                       href="<?= e($buildUrl(['v2_view' => 'events', 'v2_page' => '1'])) ?>">
+                        Tampilan per Event
+                    </a>
+                    <a class="fs-v2-view-tab <?= $viewMode === 'sessions' ? 'active' : '' ?>"
+                       role="tab"
+                       aria-selected="<?= $viewMode === 'sessions' ? 'true' : 'false' ?>"
+                       href="<?= e($buildUrl(['v2_view' => 'sessions', 'v2_page' => '1'])) ?>">
+                        Tampilan per Sesi Aktivitas
+                    </a>
+                </div>
+                <div class="fs-v2-view-hint">
+                    <?= $viewMode === 'sessions'
+                        ? 'Menampilkan aktivitas yang dikelompokkan dalam satu sesi kerja berdekatan.'
+                        : 'Menampilkan setiap log aktivitas secara individual beserta hasil evaluasinya.' ?>
+                </div>
             </div>
         </div>
 
         <div class="fs-v2-disclaimer">
-            <span>ℹ️</span>
+            <span class="fs-v2-banner-icon"><?= fs_v2_icon_svg('info', 16) ?></span>
             <span>Shadow V2 adalah evaluasi eksperimental dan tidak memengaruhi nilai WEI resmi.</span>
         </div>
 
         <?php if ($isTruncated): ?>
             <div class="fs-v2-limit-notice">
-                ⚠️ Menampilkan maksimal <?= number_format($eventLimit, 0, ',', '.') ?> event terbaru untuk menjaga performa. Gunakan filter di bawah untuk mempersempit pencarian.
+                <span class="fs-v2-banner-icon"><?= fs_v2_icon_svg('alert-triangle', 16) ?></span>
+                <span>Menampilkan maksimal <?= number_format($eventLimit, 0, ',', '.') ?> event terbaru untuk menjaga performa. Gunakan filter di bawah untuk mempersempit pencarian.</span>
             </div>
         <?php endif; ?>
 
         <div class="fs-v2-kpi-row">
             <div class="fs-v2-kpi">
-                <div class="fs-v2-kpi-label">Total Event</div>
+                <div class="fs-v2-kpi-label">Aktivitas Dianalisis</div>
                 <div class="fs-v2-kpi-val"><?= count($allEvents) ?></div>
             </div>
             <div class="fs-v2-kpi">
-                <div class="fs-v2-kpi-label">V2 Valid</div>
-                <div class="fs-v2-kpi-val" style="color:#2DD4BF;"><?= $counts['valid'] ?></div>
+                <div class="fs-v2-kpi-label">Memenuhi Evaluasi V2</div>
+                <div class="fs-v2-kpi-val is-mint"><?= $counts['valid'] ?></div>
             </div>
             <div class="fs-v2-kpi">
-                <div class="fs-v2-kpi-label">V2 Consolidated</div>
-                <div class="fs-v2-kpi-val" style="color:#FBBF24;"><?= $counts['consolidated'] ?></div>
+                <div class="fs-v2-kpi-label">Aktivitas Terkonsolidasi</div>
+                <div class="fs-v2-kpi-val is-amber"><?= $counts['consolidated'] ?></div>
             </div>
             <div class="fs-v2-kpi">
-                <div class="fs-v2-kpi-label">V2 Rejected</div>
-                <div class="fs-v2-kpi-val" style="color:#F87171;"><?= $counts['rejected'] ?></div>
+                <div class="fs-v2-kpi-label">Tidak Lolos Evaluasi V2</div>
+                <div class="fs-v2-kpi-val is-red"><?= $counts['rejected'] ?></div>
             </div>
             <div class="fs-v2-kpi">
-                <div class="fs-v2-kpi-label">Pending / Legacy</div>
-                <div class="fs-v2-kpi-val" style="color:#CBD5E1;"><?= $counts['pending'] + $counts['legacy'] ?></div>
+                <div class="fs-v2-kpi-label">Menunggu / Data Lama</div>
+                <div class="fs-v2-kpi-val is-muted"><?= $counts['pending'] + $counts['legacy'] ?></div>
             </div>
             <div class="fs-v2-kpi">
-                <div class="fs-v2-kpi-label">Unattributed</div>
-                <div class="fs-v2-kpi-val" style="color:#FCD34D;"><?= $unattributedCount ?></div>
+                <div class="fs-v2-kpi-label">Belum Teridentifikasi</div>
+                <div class="fs-v2-kpi-val is-amber"><?= $unattributedCount ?></div>
                 <div class="fs-v2-kpi-foot">Identitas belum terverifikasi</div>
             </div>
         </div>
@@ -573,11 +265,11 @@ function fs_render_v2_event_monitor_panel(array $allEvents, array $queryParams, 
                 <label for="v2_status">Status V2</label>
                 <select id="v2_status" name="v2_status">
                     <option value="all" <?= $filters['status'] === 'all' ? 'selected' : '' ?>>Semua Status</option>
-                    <option value="valid" <?= $filters['status'] === 'valid' ? 'selected' : '' ?>>Valid</option>
-                    <option value="consolidated" <?= $filters['status'] === 'consolidated' ? 'selected' : '' ?>>Consolidated</option>
-                    <option value="rejected" <?= $filters['status'] === 'rejected' ? 'selected' : '' ?>>Rejected</option>
-                    <option value="pending" <?= $filters['status'] === 'pending' ? 'selected' : '' ?>>Pending</option>
-                    <option value="legacy" <?= $filters['status'] === 'legacy' ? 'selected' : '' ?>>Legacy / Not Evaluated</option>
+                    <option value="valid" <?= $filters['status'] === 'valid' ? 'selected' : '' ?>>Memenuhi Evaluasi V2</option>
+                    <option value="consolidated" <?= $filters['status'] === 'consolidated' ? 'selected' : '' ?>>Terkonsolidasi</option>
+                    <option value="rejected" <?= $filters['status'] === 'rejected' ? 'selected' : '' ?>>Tidak Lolos Evaluasi V2</option>
+                    <option value="pending" <?= $filters['status'] === 'pending' ? 'selected' : '' ?>>Menunggu Evaluasi</option>
+                    <option value="legacy" <?= $filters['status'] === 'legacy' ? 'selected' : '' ?>>Data Lama (Pra-V2)</option>
                 </select>
             </div>
             <div>
@@ -588,7 +280,7 @@ function fs_render_v2_event_monitor_panel(array $allEvents, array $queryParams, 
                         <option value="<?= e($uid) ?>" <?= $filters['member'] === $uid ? 'selected' : '' ?>><?= e($uname) ?></option>
                     <?php endforeach; ?>
                     <?php if ($hasUnattributed): ?>
-                        <option value="unattributed" <?= $filters['member'] === 'unattributed' ? 'selected' : '' ?>>Unattributed</option>
+                        <option value="unattributed" <?= $filters['member'] === 'unattributed' ? 'selected' : '' ?>>Belum Teridentifikasi (Unattributed)</option>
                     <?php endif; ?>
                 </select>
             </div>
@@ -609,7 +301,10 @@ function fs_render_v2_event_monitor_panel(array $allEvents, array $queryParams, 
                 <input id="v2_to" type="date" name="v2_to" value="<?= e($filters['date_to']) ?>">
             </div>
             <div class="fs-v2-filter-actions">
-                <button type="submit" class="fs-v2-btn-primary">Terapkan</button>
+                <button type="submit" class="fs-v2-btn-primary">
+                    <?= fs_v2_icon_svg('filter', 14) ?>
+                    <span>Terapkan</span>
+                </button>
                 <a class="fs-v2-btn-secondary" href="<?= e('task_detail.php?id=' . urlencode($taskId) . '&audit_mode=v2&v2_view=' . urlencode($viewMode) . '#v2-event-monitor') ?>">Reset</a>
             </div>
         </form>
@@ -617,51 +312,54 @@ function fs_render_v2_event_monitor_panel(array $allEvents, array $queryParams, 
         <?php if (empty($paged['items'])): ?>
             <div class="fs-v2-empty">
                 <b>Tidak ada aktivitas yang sesuai filter.</b>
-                <p style="margin:6px 0 0; font-size:12px;">Ubah filter atau sinkronkan sumber aktivitas tugas ini.</p>
+                <p class="fs-v2-empty-sub">Ubah filter atau sinkronkan sumber aktivitas tugas ini.</p>
             </div>
         <?php elseif ($viewMode === 'events'): ?>
-            <div class="fs-v2-scroll-hint">↔ Geser tabel ke kanan untuk melihat kolom V2 Evaluation &amp; Bobot Evaluasi V2.</div>
+            <div class="fs-v2-scroll-hint">Geser tabel ke kanan untuk melihat kolom evaluasi dan bobot V2.</div>
             <div class="fs-v2-table-wrap">
                 <table class="fs-v2-table">
                     <thead>
                         <tr>
                             <th>Waktu</th>
-                            <th>Kontributor (Atribusi)</th>
+                            <th>Kontributor</th>
                             <th>Sumber</th>
                             <th>Aktivitas</th>
-                            <th>Raw Delta</th>
-                            <th>V1 Delta</th>
-                            <th>V2 Delta</th>
-                            <th>V2 Evaluation</th>
+                            <th class="is-num">Raw</th>
+                            <th class="is-num">V1</th>
+                            <th class="is-num">V2</th>
+                            <th>Evaluasi V2</th>
                             <th>Bobot Evaluasi V2</th>
                         </tr>
                     </thead>
                     <tbody>
                         <?php foreach ($paged['items'] as $idx => $ev): ?>
                             <?php $detailId = 'v2-ev-detail-' . $idx; ?>
-                            <tr class="fs-v2-row-clickable" onclick="fsToggleV2Detail('<?= e($detailId) ?>')">
-                                <td style="white-space:nowrap;">
+                            <tr class="fs-v2-row-clickable" onclick="fsToggleV2Detail('<?= e($detailId) ?>', this)" aria-expanded="false">
+                                <td class="fs-v2-cell-nowrap">
                                     <span><?= e($ev['activity_timestamp_wib']) ?></span>
-                                    <div style="font-size:10px; color:#A78BFA; margin-top:2px;">Klik untuk detail ▾</div>
+                                    <div class="fs-v2-row-action">
+                                        <?= fs_v2_icon_svg('eye', 12) ?>
+                                        <span>Detail</span>
+                                    </div>
                                 </td>
                                 <td>
                                     <?= fs_v2_monitor_attribution_badge(!empty($ev['is_unattributed']), (string) $ev['contributor_name']) ?>
                                 </td>
-                                <td><span style="font-weight:700; color:#C4B5FD;"><?= e($ev['source_label']) ?></span></td>
+                                <td><span class="fs-v2-source-tag"><?= e($ev['source_label']) ?></span></td>
                                 <td>
-                                    <b><?= e($ev['activity_name']) ?></b>
+                                    <b class="fs-v2-activity-title"><?= e($ev['activity_name']) ?></b>
                                     <?php if ($ev['activity_detail'] !== ''): ?>
-                                        <div style="font-size:11px; color:#94A3B8; margin-top:2px; max-width:240px; word-break:break-word;"><?= e($ev['activity_detail']) ?></div>
+                                        <div class="fs-v2-activity-detail"><?= e($ev['activity_detail']) ?></div>
                                     <?php endif; ?>
                                 </td>
-                                <td><?= number_format((float) $ev['raw_delta'], 2) ?></td>
-                                <td><?= number_format((float) $ev['v1_filtered_delta'], 2) ?></td>
-                                <td><?= $ev['v2_filtered_delta'] !== null ? number_format((float) $ev['v2_filtered_delta'], 2) : '<span style="color:#64748B;">—</span>' ?></td>
+                                <td class="is-num"><?= number_format((float) $ev['raw_delta'], 2) ?></td>
+                                <td class="is-num"><?= number_format((float) $ev['v1_filtered_delta'], 2) ?></td>
+                                <td class="is-num"><?= $ev['v2_filtered_delta'] !== null ? number_format((float) $ev['v2_filtered_delta'], 2) : '<span class="fs-v2-muted">—</span>' ?></td>
                                 <td>
                                     <?= fs_v2_monitor_status_badge((string) $ev['v2_status'], (string) $ev['v2_status_label']) ?>
                                     <div><?= fs_v2_monitor_confidence_badge($ev['evaluation_confidence']) ?></div>
                                     <?php if (!empty($ev['is_consolidated'])): ?>
-                                        <div style="font-size:10px; color:#FCD34D; margin-top:3px;">
+                                        <div class="fs-v2-consolidated-note">
                                             Digabung ke sesi <?= $ev['session_id'] !== null ? '<code>' . e($ev['session_id']) . '</code>' : 'aktif' ?>
                                         </div>
                                     <?php endif; ?>
@@ -672,47 +370,56 @@ function fs_render_v2_event_monitor_panel(array $allEvents, array $queryParams, 
                                 <td colspan="9">
                                     <div class="fs-v2-detail-box">
                                         <div>
-                                            <div class="fs-v2-detail-label">Alasan &amp; Scoring Reason</div>
-                                            <div><b>Reason:</b> <span><?= e($ev['reason_display']) ?></span><?= $ev['reason'] !== null ? ' <code>(' . e($ev['reason']) . ')</code>' : '' ?></div>
-                                            <div style="margin-top:4px;"><b>Scoring:</b> <span><?= e($ev['scoring_reason_label']) ?></span><?= $ev['scoring_reason'] !== null ? ' <code>(' . e($ev['scoring_reason']) . ')</code>' : '' ?></div>
-                                            <div style="margin-top:4px;"><b>V2 Weight:</b> <?= $ev['v2_weight'] !== null ? number_format((float) $ev['v2_weight'], 4) : '—' ?></div>
+                                            <div class="fs-v2-detail-label">Alasan &amp; Dasar Penilaian</div>
+                                            <div><b>Alasan:</b> <span><?= e($ev['reason_display']) ?></span></div>
+                                            <div class="fs-v2-detail-line"><b>Penilaian:</b> <span><?= e($ev['scoring_reason_label']) ?></span></div>
+                                            <div class="fs-v2-detail-line"><b>Bobot V2:</b> <?= $ev['v2_weight'] !== null ? number_format((float) $ev['v2_weight'], 4) : '—' ?></div>
                                         </div>
                                         <div>
-                                            <div class="fs-v2-detail-label">Atribusi, Confidence &amp; Flags</div>
+                                            <div class="fs-v2-detail-label">Atribusi, Confidence &amp; Indikator</div>
                                             <div>
                                                 <b>Atribusi:</b>
                                                 <span class="fs-v2-attr <?= !empty($ev['is_unattributed']) ? 'fs-v2-attr--unattributed' : 'fs-v2-attr--attributed' ?>">
                                                     <?= e((string) ($ev['attribution_status'] ?? (!empty($ev['is_unattributed']) ? 'unattributed' : 'attributed'))) ?>
                                                 </span>
                                             </div>
-                                            <div style="margin-top:4px;"><?= fs_v2_monitor_confidence_badge($ev['evaluation_confidence']) ?></div>
-                                            <div style="margin-top:6px;">
+                                            <div class="fs-v2-detail-line"><?= fs_v2_monitor_confidence_badge($ev['evaluation_confidence']) ?></div>
+                                            <div class="fs-v2-detail-flags">
                                                 <?php if (!empty($ev['behavioral_flags'])): ?>
                                                     <?php foreach ($ev['behavioral_flags'] as $flag): ?>
                                                         <span class="fs-v2-flag"><?= e($flag) ?></span>
                                                     <?php endforeach; ?>
                                                 <?php else: ?>
-                                                    <span style="color:#64748B; font-size:11px;">Tidak ada behavioral flag</span>
+                                                    <span class="fs-v2-muted">Tidak ada catatan perilaku khusus</span>
                                                 <?php endif; ?>
                                             </div>
                                         </div>
                                         <div>
                                             <div class="fs-v2-detail-label">Informasi Sesi &amp; Konsolidasi</div>
-                                            <div><b>Session ID:</b> <?= $ev['session_id'] !== null ? '<code>' . e($ev['session_id']) . '</code>' : '—' ?></div>
-                                            <div style="margin-top:3px;"><b>Window:</b> <?= $ev['session_window_minutes'] !== null ? (int) $ev['session_window_minutes'] . ' menit' : '—' ?></div>
-                                            <div style="margin-top:3px;">
+                                            <div><b>Jendela Sesi:</b> <?= $ev['session_window_minutes'] !== null ? (int) $ev['session_window_minutes'] . ' menit' : '—' ?></div>
+                                            <div class="fs-v2-detail-line">
                                                 <?php if (!empty($ev['is_consolidated'])): ?>
-                                                    <span style="color:#FBBF24;">Event telah digabung ke sesi terkait (bukan ditolak).</span>
+                                                    <span class="fs-v2-text-amber">Event telah digabung ke sesi terkait (bukan ditolak).</span>
                                                 <?php elseif (($ev['v2_status'] ?? '') === 'pending'): ?>
-                                                    <span style="color:#CBD5E1;">Menunggu evaluasi Shadow V2.</span>
+                                                    <span class="fs-v2-muted">Menunggu evaluasi Shadow V2.</span>
                                                 <?php elseif (($ev['v2_status'] ?? '') === 'rejected'): ?>
-                                                    <span style="color:#F87171;">Tidak diakui V2 sebagai kontribusi valid.</span>
+                                                    <span class="fs-v2-text-red">Tidak diakui V2 sebagai kontribusi valid.</span>
                                                 <?php elseif (($ev['v2_status'] ?? '') === 'legacy'): ?>
-                                                    <span style="color:#94A3B8;">Event pra-V2 (Belum dievaluasi V2).</span>
+                                                    <span class="fs-v2-muted">Event pra-V2 (Belum dievaluasi V2).</span>
                                                 <?php else: ?>
-                                                    <span style="color:#2DD4BF;">Event lolos validasi Shadow V2.</span>
+                                                    <span class="fs-v2-text-mint">Event lolos validasi Shadow V2.</span>
                                                 <?php endif; ?>
                                             </div>
+                                            <?php if ($ev['reason'] !== null || $ev['scoring_reason'] !== null || $ev['session_id'] !== null): ?>
+                                                <details class="fs-v2-tech-details">
+                                                    <summary>Detail Teknis Audit</summary>
+                                                    <div class="fs-v2-tech-body">
+                                                        <?php if ($ev['session_id'] !== null): ?><div>Session: <code><?= e($ev['session_id']) ?></code></div><?php endif; ?>
+                                                        <?php if ($ev['reason'] !== null): ?><div>Reason code: <code><?= e($ev['reason']) ?></code></div><?php endif; ?>
+                                                        <?php if ($ev['scoring_reason'] !== null): ?><div>Scoring code: <code><?= e($ev['scoring_reason']) ?></code></div><?php endif; ?>
+                                                    </div>
+                                                </details>
+                                            <?php endif; ?>
                                         </div>
                                     </div>
                                 </td>
@@ -721,20 +428,69 @@ function fs_render_v2_event_monitor_panel(array $allEvents, array $queryParams, 
                     </tbody>
                 </table>
             </div>
+
+            <!-- Mobile & Tablet Card List (<= 768px) -->
+            <div class="fs-v2-mobile-list">
+                <?php foreach ($paged['items'] as $idx => $ev): ?>
+                    <?php $mDetailId = 'v2-ev-mobile-detail-' . $idx; ?>
+                    <article class="fs-v2-mobile-card">
+                        <div class="fs-v2-mobile-head">
+                            <div>
+                                <?= fs_v2_monitor_attribution_badge(!empty($ev['is_unattributed']), (string) $ev['contributor_name']) ?>
+                            </div>
+                            <div class="fs-v2-mobile-badges">
+                                <span class="fs-v2-source-tag"><?= e($ev['source_label']) ?></span>
+                                <?= fs_v2_monitor_status_badge((string) $ev['v2_status'], (string) $ev['v2_status_label']) ?>
+                            </div>
+                        </div>
+                        <div class="fs-v2-mobile-activity">
+                            <b><?= e($ev['activity_name']) ?></b>
+                            <?php if ($ev['activity_detail'] !== ''): ?>
+                                <p><?= e($ev['activity_detail']) ?></p>
+                            <?php endif; ?>
+                        </div>
+                        <div class="fs-v2-mobile-metrics">
+                            <div><span>Waktu</span><b><?= e($ev['activity_timestamp_wib']) ?></b></div>
+                            <div><span>Raw / V1 / V2</span><b><?= number_format((float) $ev['raw_delta'], 2) ?> / <?= number_format((float) $ev['v1_filtered_delta'], 2) ?> / <?= $ev['v2_filtered_delta'] !== null ? number_format((float) $ev['v2_filtered_delta'], 2) : '—' ?></b></div>
+                        </div>
+                        <div class="fs-v2-mobile-progress">
+                            <?= fs_v2_monitor_progress_bar((string) $ev['v2_status'], (float) $ev['progress_percent'], (string) $ev['progress_label']) ?>
+                        </div>
+                        <button type="button" class="fs-v2-mobile-toggle" onclick="fsToggleV2Detail('<?= e($mDetailId) ?>', this)" aria-expanded="false">
+                            <?= fs_v2_icon_svg('eye', 14) ?>
+                            <span>Lihat Detail Evaluasi</span>
+                            <?= fs_v2_icon_svg('chevron-down', 14) ?>
+                        </button>
+                        <div id="<?= e($mDetailId) ?>" class="fs-v2-mobile-detail">
+                            <div><b>Alasan:</b> <?= e($ev['reason_display']) ?></div>
+                            <div><b>Penilaian:</b> <?= e($ev['scoring_reason_label']) ?></div>
+                            <div><b>Bobot V2:</b> <?= $ev['v2_weight'] !== null ? number_format((float) $ev['v2_weight'], 4) : '—' ?></div>
+                            <div><?= fs_v2_monitor_confidence_badge($ev['evaluation_confidence']) ?></div>
+                            <?php if (!empty($ev['behavioral_flags'])): ?>
+                                <div class="fs-v2-detail-flags">
+                                    <?php foreach ($ev['behavioral_flags'] as $flag): ?>
+                                        <span class="fs-v2-flag"><?= e($flag) ?></span>
+                                    <?php endforeach; ?>
+                                </div>
+                            <?php endif; ?>
+                        </div>
+                    </article>
+                <?php endforeach; ?>
+            </div>
         <?php else: ?>
             <!-- TAMPILAN PER SESI AKTIVITAS -->
-            <div class="fs-v2-scroll-hint">↔ Geser tabel ke kanan untuk melihat kolom Status Sesi &amp; Bobot Evaluasi Sesi V2.</div>
+            <div class="fs-v2-scroll-hint">Geser tabel ke kanan untuk melihat kolom status sesi dan bobot evaluasi V2.</div>
             <div class="fs-v2-table-wrap">
                 <table class="fs-v2-table">
                     <thead>
                         <tr>
                             <th>Rentang Waktu</th>
-                            <th>Kontributor (Atribusi)</th>
+                            <th>Kontributor</th>
                             <th>Sumber</th>
-                            <th>Session ID</th>
-                            <th>Jumlah Event</th>
-                            <th>V1 Delta</th>
-                            <th>Agregat V2 Weight</th>
+                            <th>Sesi</th>
+                            <th class="is-num">Event</th>
+                            <th class="is-num">V1 Delta</th>
+                            <th class="is-num">Bobot V2</th>
                             <th>Status Sesi</th>
                             <th>Bobot Evaluasi Sesi V2</th>
                         </tr>
@@ -742,61 +498,64 @@ function fs_render_v2_event_monitor_panel(array $allEvents, array $queryParams, 
                     <tbody>
                         <?php foreach ($paged['items'] as $sIdx => $sess): ?>
                             <?php $sessDetailId = 'v2-sess-detail-' . $sIdx; ?>
-                            <tr class="fs-v2-row-clickable" onclick="fsToggleV2Detail('<?= e($sessDetailId) ?>')">
-                                <td style="white-space:nowrap;">
+                            <tr class="fs-v2-row-clickable" onclick="fsToggleV2Detail('<?= e($sessDetailId) ?>', this)" aria-expanded="false">
+                                <td class="fs-v2-cell-nowrap">
                                     <div><?= e($sess['latest_timestamp_wib']) ?></div>
                                     <?php if ($sess['earliest_timestamp_wib'] !== $sess['latest_timestamp_wib']): ?>
-                                        <div style="font-size:10px; color:#94A3B8;">Mulai: <?= e($sess['earliest_timestamp_wib']) ?></div>
+                                        <div class="fs-v2-muted fs-v2-small">Mulai: <?= e($sess['earliest_timestamp_wib']) ?></div>
                                     <?php endif; ?>
-                                    <div style="font-size:10px; color:#A78BFA; margin-top:2px;">Lihat <?= (int) $sess['event_count'] ?> event ▾</div>
+                                    <div class="fs-v2-row-action">
+                                        <?= fs_v2_icon_svg('eye', 12) ?>
+                                        <span>Lihat <?= (int) $sess['event_count'] ?> event</span>
+                                    </div>
                                 </td>
                                 <td>
                                     <?= fs_v2_monitor_attribution_badge(!empty($sess['is_unattributed']), (string) $sess['contributor_name']) ?>
                                 </td>
-                                <td><span style="font-weight:700; color:#C4B5FD;"><?= e($sess['source_label']) ?></span></td>
+                                <td><span class="fs-v2-source-tag"><?= e($sess['source_label']) ?></span></td>
                                 <td>
                                     <?php if ($sess['session_id'] !== null): ?>
-                                        <code><?= e($sess['session_id']) ?></code>
+                                        <code class="fs-v2-session-code"><?= e($sess['session_id']) ?></code>
                                         <?php if ($sess['session_window_minutes'] !== null): ?>
-                                            <div style="font-size:10px; color:#94A3B8;">Window <?= (int) $sess['session_window_minutes'] ?>m</div>
+                                            <div class="fs-v2-muted fs-v2-small">Window <?= (int) $sess['session_window_minutes'] ?> menit</div>
                                         <?php endif; ?>
                                     <?php else: ?>
-                                        <span style="color:#64748B;">Tanpa Session ID (Mandiri)</span>
+                                        <span class="fs-v2-muted">Aktivitas Mandiri</span>
                                     <?php endif; ?>
                                 </td>
-                                <td><b><?= (int) $sess['event_count'] ?></b> event</td>
-                                <td><?= number_format((float) $sess['v1_total_filtered_delta'], 2) ?></td>
-                                <td><b><?= number_format((float) $sess['v2_total_weight'], 4) ?></b></td>
+                                <td class="is-num"><b><?= (int) $sess['event_count'] ?></b></td>
+                                <td class="is-num"><?= number_format((float) $sess['v1_total_filtered_delta'], 2) ?></td>
+                                <td class="is-num"><b><?= number_format((float) $sess['v2_total_weight'], 4) ?></b></td>
                                 <td>
                                     <?= fs_v2_monitor_status_badge((string) $sess['primary_status']) ?>
-                                    <div style="font-size:10px; color:#94A3B8; margin-top:3px;">
-                                        Valid: <?= (int) $sess['status_counts']['valid'] ?> · Consol: <?= (int) $sess['status_counts']['consolidated'] ?>
+                                    <div class="fs-v2-muted fs-v2-small" style="margin-top:3px;">
+                                        Valid: <?= (int) $sess['status_counts']['valid'] ?> · Terkonsolidasi: <?= (int) $sess['status_counts']['consolidated'] ?>
                                     </div>
                                 </td>
                                 <td><?= fs_v2_monitor_progress_bar((string) $sess['primary_status'], (float) $sess['progress_percent'], (string) $sess['progress_label']) ?></td>
                             </tr>
                             <tr id="<?= e($sessDetailId) ?>" class="fs-v2-detail-row">
                                 <td colspan="9">
-                                    <div style="padding:10px 12px; background:#111827; border-left:3px solid #2DD4BF; border-radius:8px;">
-                                        <div class="fs-v2-detail-label" style="margin-bottom:8px;">Event Penyusun Sesi (<?= (int) $sess['event_count'] ?> event)</div>
-                                        <table class="fs-v2-table" style="font-size:11px; min-width:680px;">
+                                    <div class="fs-v2-session-detail-box">
+                                        <div class="fs-v2-detail-label">Event Penyusun Sesi (<?= (int) $sess['event_count'] ?> event)</div>
+                                        <table class="fs-v2-subtable">
                                             <thead>
                                                 <tr>
                                                     <th>Waktu</th>
                                                     <th>Aktivitas</th>
                                                     <th>Status V2</th>
-                                                    <th>V2 Weight</th>
-                                                    <th>Alasan</th>
+                                                    <th class="is-num">Bobot V2</th>
+                                                    <th>Dasar Penilaian</th>
                                                 </tr>
                                             </thead>
                                             <tbody>
                                                 <?php foreach ($sess['events'] as $cev): ?>
                                                     <tr>
-                                                        <td><?= e($cev['activity_timestamp_wib']) ?></td>
+                                                        <td class="fs-v2-cell-nowrap"><?= e($cev['activity_timestamp_wib']) ?></td>
                                                         <td><b><?= e($cev['activity_name']) ?></b> <?= $cev['activity_detail'] !== '' ? '— ' . e($cev['activity_detail']) : '' ?></td>
                                                         <td><?= fs_v2_monitor_status_badge((string) $cev['v2_status'], (string) $cev['v2_status_label']) ?></td>
-                                                        <td><?= $cev['v2_weight'] !== null ? number_format((float) $cev['v2_weight'], 4) : '—' ?></td>
-                                                        <td><?= e($cev['reason'] !== null ? $cev['reason'] : $cev['scoring_reason_label']) ?></td>
+                                                        <td class="is-num"><?= $cev['v2_weight'] !== null ? number_format((float) $cev['v2_weight'], 4) : '—' ?></td>
+                                                        <td><?= e($cev['scoring_reason_label'] ?: ($cev['reason_display'] ?? '—')) ?></td>
                                                     </tr>
                                                 <?php endforeach; ?>
                                             </tbody>
@@ -808,6 +567,47 @@ function fs_render_v2_event_monitor_panel(array $allEvents, array $queryParams, 
                     </tbody>
                 </table>
             </div>
+
+            <!-- Mobile & Tablet Session Cards (<= 768px) -->
+            <div class="fs-v2-mobile-list">
+                <?php foreach ($paged['items'] as $sIdx => $sess): ?>
+                    <?php $mSessDetailId = 'v2-sess-mobile-detail-' . $sIdx; ?>
+                    <article class="fs-v2-mobile-card">
+                        <div class="fs-v2-mobile-head">
+                            <div><?= fs_v2_monitor_attribution_badge(!empty($sess['is_unattributed']), (string) $sess['contributor_name']) ?></div>
+                            <div class="fs-v2-mobile-badges">
+                                <span class="fs-v2-source-tag"><?= e($sess['source_label']) ?></span>
+                                <?= fs_v2_monitor_status_badge((string) $sess['primary_status']) ?>
+                            </div>
+                        </div>
+                        <div class="fs-v2-mobile-metrics">
+                            <div><span>Waktu Terbaru</span><b><?= e($sess['latest_timestamp_wib']) ?></b></div>
+                            <div><span>Jumlah Event</span><b><?= (int) $sess['event_count'] ?> event</b></div>
+                            <div><span>V1 Delta</span><b><?= number_format((float) $sess['v1_total_filtered_delta'], 2) ?></b></div>
+                            <div><span>Agregat V2</span><b><?= number_format((float) $sess['v2_total_weight'], 4) ?></b></div>
+                        </div>
+                        <div class="fs-v2-mobile-progress">
+                            <?= fs_v2_monitor_progress_bar((string) $sess['primary_status'], (float) $sess['progress_percent'], (string) $sess['progress_label']) ?>
+                        </div>
+                        <button type="button" class="fs-v2-mobile-toggle" onclick="fsToggleV2Detail('<?= e($mSessDetailId) ?>', this)" aria-expanded="false">
+                            <?= fs_v2_icon_svg('eye', 14) ?>
+                            <span>Lihat <?= (int) $sess['event_count'] ?> Event Penyusun</span>
+                            <?= fs_v2_icon_svg('chevron-down', 14) ?>
+                        </button>
+                        <div id="<?= e($mSessDetailId) ?>" class="fs-v2-mobile-detail">
+                            <?php foreach ($sess['events'] as $cev): ?>
+                                <div class="fs-v2-mobile-subevent">
+                                    <div class="fs-v2-mobile-subhead">
+                                        <b><?= e($cev['activity_name']) ?></b>
+                                        <?= fs_v2_monitor_status_badge((string) $cev['v2_status'], (string) $cev['v2_status_label']) ?>
+                                    </div>
+                                    <div class="fs-v2-muted fs-v2-small"><?= e($cev['activity_timestamp_wib']) ?> · Bobot V2: <?= $cev['v2_weight'] !== null ? number_format((float) $cev['v2_weight'], 4) : '—' ?></div>
+                                </div>
+                            <?php endforeach; ?>
+                        </div>
+                    </article>
+                <?php endforeach; ?>
+            </div>
         <?php endif; ?>
 
         <div class="fs-v2-pagination">
@@ -815,7 +615,7 @@ function fs_render_v2_event_monitor_panel(array $allEvents, array $queryParams, 
                 Menampilkan <?= count($paged['items']) ?> dari <?= (int) $paged['total_items'] ?> <?= $viewMode === 'sessions' ? 'sesi' : 'event' ?>
                 (Halaman <?= (int) $paged['page'] ?> / <?= (int) $paged['total_pages'] ?>)
             </div>
-            <div style="display:flex; gap:8px;">
+            <div class="fs-v2-pagination-actions">
                 <?php if ($paged['page'] > 1): ?>
                     <a class="fs-v2-btn-secondary" href="<?= e($buildUrl(['v2_page' => (string) ($paged['page'] - 1)])) ?>">← Sebelumnya</a>
                 <?php endif; ?>
@@ -827,10 +627,13 @@ function fs_render_v2_event_monitor_panel(array $allEvents, array $queryParams, 
     </section>
 
     <script>
-    function fsToggleV2Detail(rowId) {
+    function fsToggleV2Detail(rowId, triggerEl) {
         var row = document.getElementById(rowId);
         if (!row) return;
-        row.classList.toggle('open');
+        var isOpen = row.classList.toggle('open');
+        if (triggerEl && typeof triggerEl.setAttribute === 'function') {
+            triggerEl.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+        }
     }
     </script>
     <?php

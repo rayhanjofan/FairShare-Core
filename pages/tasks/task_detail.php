@@ -206,26 +206,55 @@ $taskType = (string) ($task['task_type'] ?? 'manual');
 $taskStatus = (string) ($task['status'] ?? 'todo');
 $taskStatusDb = db_task_status($taskStatus);
 
+$taskIcon = static function (string $name, int $size = 18): string {
+    $attrs = 'viewBox="0 0 24 24" width="' . $size . '" height="' . $size . '" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"';
+    return match ($name) {
+        'clipboard-list' => '<svg ' . $attrs . '><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/></svg>',
+        'activity' => '<svg ' . $attrs . '><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>',
+        'users' => '<svg ' . $attrs . '><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
+        'clock' => '<svg ' . $attrs . '><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>',
+        'shield-check' => '<svg ' . $attrs . '><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>',
+        'flask-conical' => '<svg ' . $attrs . '><path d="M10 2v7.527a2 2 0 0 1-.211.896L4.72 20.55a1 1 0 0 0 .9 1.45h12.76a1 1 0 0 0 .9-1.45l-5.069-10.127A2 2 0 0 1 14 9.527V2"/><path d="M8.5 2h7"/><path d="M7 16h10"/></svg>',
+        'check-circle' => '<svg ' . $attrs . '><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>',
+        'x-circle' => '<svg ' . $attrs . '><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>',
+        'clock-3' => '<svg ' . $attrs . '><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16.5 12"/></svg>',
+        'github' => '<svg ' . $attrs . '><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg>',
+        'file-text' => '<svg ' . $attrs . '><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>',
+        'chart-no-axes-combined' => '<svg ' . $attrs . '><path d="M12 16v5"/><path d="M16 14v7"/><path d="M20 10v11"/><path d="m22 3-8.646 8.646a.5.5 0 0 1-.708 0L9.354 8.354a.5.5 0 0 0-.707 0L2 15"/><path d="M4 18v3"/><path d="M8 14v7"/></svg>',
+        'info' => '<svg ' . $attrs . '><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>',
+        'filter' => '<svg ' . $attrs . '><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>',
+        'eye' => '<svg ' . $attrs . '><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>',
+        'arrow-left' => '<svg ' . $attrs . '><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>',
+        'trash-2' => '<svg ' . $attrs . '><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>',
+        'refresh-cw' => '<svg ' . $attrs . '><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>',
+        'external-link' => '<svg ' . $attrs . '><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>',
+        'link' => '<svg ' . $attrs . '><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>',
+        'pencil' => '<svg ' . $attrs . '><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>',
+        'chevron-down' => '<svg ' . $attrs . '><path d="m6 9 6 6 6-6"/></svg>',
+        default => '<svg ' . $attrs . '><circle cx="12" cy="12" r="9"/></svg>',
+    };
+};
+
 layout_start('Detail Tugas: ' . $task['title'], 'tasks');
 
-$headerActions = '<div style="display:flex; align-items:center; gap:8px;">'
-    . '<a class="btn secondary" href="tasks.php">← Kembali ke Tugas</a>';
+$headerActions = '<div class="task-header-actions">'
+    . '<a class="btn secondary task-btn-icon" href="tasks.php">'
+    . $taskIcon('arrow-left', 15) . '<span>Kembali ke Tugas</span></a>';
 
 if ($canManageResource) {
-    $headerActions .= '<form method="post" style="display:inline;" onsubmit="return confirm(\'Apakah kamu yakin ingin menghapus tugas ini? Data telemetry terkait juga akan dibersihkan.\');">'
+    $headerActions .= '<form method="post" class="task-inline-form" onsubmit="return confirm(\'Apakah kamu yakin ingin menghapus tugas ini? Data telemetry terkait juga akan dibersihkan.\');">'
         . '<input type="hidden" name="csrf" value="' . e(csrf_token()) . '">'
         . '<input type="hidden" name="task_id" value="' . e($taskId) . '">'
         . '<input type="hidden" name="action" value="delete_task">'
-        . '<button class="btn danger" type="submit" style="display:inline-flex; align-items:center; gap:5px;">'
-        . '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>'
-        . 'Hapus Tugas</button>'
+        . '<button class="btn danger task-btn-icon" type="submit">'
+        . $taskIcon('trash-2', 15) . '<span>Hapus Tugas</span></button>'
         . '</form>';
 }
 
 $headerActions .= '</div>';
 
 page_heading(
-    'SMART ASSIGNMENT / DETAIL TUGAS',
+    'WORKSPACE / DETAIL TUGAS',
     (string) $task['title'],
     'Kelas ' . (string) $task['class_name'] . ' · Kelompok ' . (string) $task['group_name'],
     $headerActions
@@ -241,15 +270,16 @@ if ($error !== '') {
     <section class="panel">
         <div class="task-header-tags">
             <?php if ($taskType === 'gdocs'): ?>
-                <span class="task-type-badge gdocs">📄 Google Docs</span>
+                <span class="task-type-badge gdocs"><?= $taskIcon('file-text', 14) ?> <span>Google Docs</span></span>
             <?php elseif ($taskType === 'github'): ?>
-                <span class="task-type-badge github">🐙 GitHub</span>
+                <span class="task-type-badge github"><?= $taskIcon('github', 14) ?> <span>GitHub</span></span>
             <?php else: ?>
-                <span class="task-type-badge manual">📝 Tugas Manual</span>
+                <span class="task-type-badge manual"><?= $taskIcon('clipboard-list', 14) ?> <span>Tugas Manual</span></span>
             <?php endif; ?>
 
             <span class="task-status-badge <?= e($taskStatusDb) ?>">
-                ● <?= e(ui_task_status($taskStatus)) ?>
+                <span class="task-status-dot" aria-hidden="true"></span>
+                <span><?= e(ui_task_status($taskStatus)) ?></span>
             </span>
 
             <span class="pill task-meta-pill">
@@ -261,14 +291,14 @@ if ($error !== '') {
             </span>
         </div>
 
-        <h1 class="task-detail-title"><?= e($task['title']) ?></h1>
+        <h2 class="task-detail-title"><?= e($task['title']) ?></h2>
 
         <?php if (!empty($task['description'])): ?>
             <div class="task-desc-box">
                 <?= nl2br(e((string) $task['description'])) ?>
             </div>
         <?php else: ?>
-            <p style="font-size:12px; color:#94a3b8; font-style:italic; margin-bottom:18px;">
+            <p class="task-desc-empty">
                 Tidak ada catatan atau instruksi khusus untuk tugas ini.
             </p>
         <?php endif; ?>
@@ -321,14 +351,14 @@ if ($error !== '') {
         <section class="panel">
             <div class="panel-heading">
                 <div>
-                    <div class="panel-title">Resource Pengerjaan & Audit Aktivitas</div>
-                    <div class="panel-sub">Satu resource disimpan khusus untuk tugas ini agar kontribusi anggota dapat dilacak dan tidak tercampur.</div>
+                    <div class="panel-title">Resource Pengerjaan &amp; Audit Aktivitas</div>
+                    <div class="panel-sub">Satu resource dihubungkan khusus untuk tugas ini agar kontribusi anggota tercatat akurat dan tidak tercampur.</div>
                 </div>
                 <div>
                     <?php if (!empty($task['resource_url'])): ?>
-                        <span class="pill green-pill" style="font-size:10px; padding:5px 10px;">● Terhubung</span>
+                        <span class="status-pill success">Terhubung</span>
                     <?php else: ?>
-                        <span class="pill task-unconnected-pill">○ Belum Terhubung</span>
+                        <span class="status-pill warning">Belum Terhubung</span>
                     <?php endif; ?>
                 </div>
             </div>
@@ -337,15 +367,16 @@ if ($error !== '') {
                 <div class="resource-highlight-box">
                     <div class="resource-highlight-left">
                         <div class="resource-icon-wrap">
-                            <?= $taskType === 'gdocs' ? '📄' : '🐙' ?>
+                            <?= $taskType === 'gdocs' ? $taskIcon('file-text', 20) : $taskIcon('github', 20) ?>
                         </div>
                         <div class="resource-text-wrap">
                             <b><?= e($task['resource_title'] ?: ($taskType === 'gdocs' ? 'Dokumen Google Docs' : 'Repository GitHub')) ?></b>
                             <small title="<?= e($task['resource_url']) ?>"><?= e($task['resource_url']) ?></small>
                         </div>
                     </div>
-                    <a class="btn secondary" href="<?= e($task['resource_url']) ?>" target="_blank" rel="noopener noreferrer">
-                        Buka Resource ↗
+                    <a class="btn secondary task-btn-icon" href="<?= e($task['resource_url']) ?>" target="_blank" rel="noopener noreferrer">
+                        <span>Buka Resource</span>
+                        <?= $taskIcon('external-link', 14) ?>
                     </a>
                 </div>
             <?php endif; ?>
@@ -353,13 +384,13 @@ if ($error !== '') {
             <div class="sync-status-grid">
                 <div class="sync-status-card">
                     <div class="task-meta-label">Status Sinkronisasi</div>
-                    <div class="task-meta-val" style="font-size:12px;">
+                    <div class="task-meta-val task-meta-val-sm">
                         <?= e($syncLabels[$task['sync_status']] ?? 'Belum terhubung') ?>
                     </div>
                 </div>
                 <div class="sync-status-card">
                     <div class="task-meta-label">Sinkronisasi Terakhir</div>
-                    <div class="task-meta-val" style="font-size:12px;">
+                    <div class="task-meta-val task-meta-val-sm">
                         <?= e(!empty($task['last_synced_at']) ? $formatUtcToLocal((string) $task['last_synced_at'], 'd M Y H:i') . ' WIB' : 'Belum pernah') ?>
                     </div>
                 </div>
@@ -368,17 +399,18 @@ if ($error !== '') {
             <?php if ($taskType === 'gdocs'): ?>
                 <?php if (!$integration): ?>
                     <div class="flash">
-                        Akun Google kamu belum terhubung. <a href="integrations.php" style="font-weight:700; text-decoration:underline;">Hubungkan akun Google di sini</a>. Setiap anggota kelompok harus menghubungkan akun Google masing-masing agar aktivitas pengerjaan dapat diatribusikan ke profilnya.
+                        Akun Google kamu belum terhubung. <a href="integrations.php" class="task-inline-link">Hubungkan akun Google di sini</a>. Setiap anggota kelompok harus menghubungkan akun Google masing-masing agar aktivitas pengerjaan dapat diatribusikan ke profilnya.
                     </div>
                 <?php endif; ?>
 
                 <?php if (!empty($task['external_resource_id'])): ?>
-                    <div style="display:flex; align-items:center; gap:10px; margin-bottom:16px;">
+                    <div class="task-action-row">
                         <form method="post" action="integrations/google/sync.php">
                             <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
                             <input type="hidden" name="task_id" value="<?= e($taskId) ?>">
-                            <button class="btn secondary" type="submit" style="display:inline-flex; align-items:center; gap:6px;">
-                                <span>↻</span> Sinkronkan Aktivitas Google Docs Sekarang
+                            <button class="btn secondary task-btn-icon" type="submit">
+                                <?= $taskIcon('refresh-cw', 15) ?>
+                                <span>Sinkronkan Aktivitas Google Docs</span>
                             </button>
                         </form>
 
@@ -396,7 +428,7 @@ if ($error !== '') {
                 <?php if ($canManageResource): ?>
                     <details class="task-resource-details">
                         <summary class="task-resource-summary">
-                            <?= empty($task['resource_url']) ? '＋ Hubungkan Dokumen Google Docs' : '✎ Ganti URL Dokumen Google Docs' ?>
+                            <?= empty($task['resource_url']) ? $taskIcon('link', 14) . ' <span>Hubungkan Dokumen Google Docs</span>' : $taskIcon('pencil', 14) . ' <span>Ganti URL Dokumen Google Docs</span>' ?>
                         </summary>
                         <form method="post" class="form-grid" style="margin-top:12px;">
                             <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
@@ -410,15 +442,16 @@ if ($error !== '') {
                             </div>
 
                             <div class="field-actions">
-                                <button class="btn primary" type="submit">Verifikasi & Simpan Dokumen →</button>
+                                <button class="btn primary" type="submit">Verifikasi &amp; Simpan Dokumen</button>
                             </div>
                         </form>
                     </details>
                 <?php endif; ?>
 
-                <p class="muted" style="font-size:11px; margin-top:14px; line-height:1.5;">
-                    💡 <b>Catatan Google Drive Activity API:</b> API ini merekam aktivitas seperti pembuatan, pengeditan, komentar, dan pembaruan dokumen. Untuk pencatatan yang akurat, anggota kelompok harus mengedit dokumen menggunakan akun Google yang telah dihubungkan di FairShare.
-                </p>
+                <div class="task-info-note">
+                    <?= $taskIcon('info', 15) ?>
+                    <span><b>Catatan Google Drive Activity API:</b> Aktivitas yang direkam meliputi pembuatan, pengeditan, komentar, dan pembaruan dokumen. Anggota kelompok harus menggunakan akun Google yang telah dihubungkan di FairShare.</span>
+                </div>
             <?php else: ?>
                 <!-- GitHub resource -->
                 <?php
@@ -476,12 +509,13 @@ if ($error !== '') {
                 <?php endif; ?>
 
                 <?php if (!empty($task['external_resource_id'])): ?>
-                    <div style="display:flex; align-items:center; gap:10px; margin-bottom:16px; flex-wrap:wrap;">
+                    <div class="task-action-row">
                         <form method="post" action="integrations/github/sync.php">
                             <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
                             <input type="hidden" name="task_id" value="<?= e($taskId) ?>">
-                            <button class="btn secondary" type="submit" style="display:inline-flex; align-items:center; gap:6px;">
-                                <span>↻</span> Sinkronkan Aktivitas GitHub Sekarang
+                            <button class="btn secondary task-btn-icon" type="submit">
+                                <?= $taskIcon('refresh-cw', 15) ?>
+                                <span>Sinkronkan Aktivitas GitHub</span>
                             </button>
                         </form>
 
@@ -613,7 +647,7 @@ if ($error !== '') {
                 <?php if ($canManageResource): ?>
                     <details class="task-resource-details">
                         <summary class="task-resource-summary">
-                            <?= empty($task['resource_url']) ? '＋ Hubungkan Repository GitHub' : '✎ Ganti Repository GitHub' ?>
+                            <?= empty($task['resource_url']) ? $taskIcon('link', 14) . ' <span>Hubungkan Repository GitHub</span>' : $taskIcon('pencil', 14) . ' <span>Ganti Repository GitHub</span>' ?>
                         </summary>
                         <form method="post" class="form-grid" style="margin-top:12px;">
                             <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
@@ -626,7 +660,7 @@ if ($error !== '') {
                             </div>
 
                             <div class="field-actions">
-                                <button class="btn primary" type="submit">Simpan Repository →</button>
+                                <button class="btn primary" type="submit">Simpan Repository</button>
                             </div>
                         </form>
                     </details>
@@ -649,21 +683,21 @@ if ($error !== '') {
         <div class="audit-mode-header">
             <div>
                 <div class="panel-title">Audit Aktivitas &amp; Kontribusi Tugas</div>
-                <div class="panel-sub">Pilih mode evaluasi untuk memeriksa ringkasan metrik, grafik distribusi, dan log aktivitas sesuai dataset masing-masing.</div>
+                <div class="panel-sub">Pilih mode evaluasi untuk memeriksa ringkasan metrik, distribusi kontribusi, dan riwayat aktivitas.</div>
             </div>
             <div class="audit-mode-tabs" role="tablist" aria-label="Pilih mode audit">
                 <a class="audit-mode-tab <?= $auditMode === 'v1' ? 'active' : '' ?>"
                    role="tab"
                    aria-selected="<?= $auditMode === 'v1' ? 'true' : 'false' ?>"
                    href="<?= e('task_detail.php?id=' . urlencode($taskId) . '&audit_mode=v1#audit-mode-switcher') ?>">
-                    <strong>WEI V1 — Perhitungan Resmi</strong>
+                    <span class="audit-tab-head"><?= $taskIcon('shield-check', 16) ?> <strong>WEI V1 — Perhitungan Resmi</strong></span>
                     <span>Dasar nilai kontribusi resmi tim</span>
                 </a>
                 <a class="audit-mode-tab <?= $auditMode === 'v2' ? 'active is-v2' : '' ?>"
                    role="tab"
                    aria-selected="<?= $auditMode === 'v2' ? 'true' : 'false' ?>"
                    href="<?= e('task_detail.php?id=' . urlencode($taskId) . '&audit_mode=v2#audit-mode-switcher') ?>">
-                    <strong>Shadow V2 — Evaluasi Eksperimental</strong>
+                    <span class="audit-tab-head"><?= $taskIcon('flask-conical', 16) ?> <strong>Shadow V2 — Evaluasi Eksperimental</strong></span>
                     <span>Evaluasi sesi &amp; bobot eksperimental</span>
                 </a>
             </div>
@@ -671,7 +705,7 @@ if ($error !== '') {
 
         <div id="audit-v1-panel" class="audit-mode-pane" <?= $auditMode !== 'v1' ? 'hidden' : '' ?>>
             <div class="audit-mode-banner is-v1">
-                <span>✓</span>
+                <span class="audit-banner-icon"><?= $taskIcon('shield-check', 17) ?></span>
                 <div>
                     <strong>Mode Aktif: WEI V1 — Perhitungan Resmi.</strong>
                     Seluruh angka ringkasan, grafik distribusi, dan status validasi pada tampilan ini menggunakan data resmi WEI V1.
@@ -680,53 +714,92 @@ if ($error !== '') {
 
             <!-- STATISTIK RINGKAS TUGAS (WEI V1) -->
             <div class="audit-kpi-grid">
-                <article class="audit-kpi-card" title="Jumlah seluruh event telemetri yang tercatat pada tugas ini (Google Docs & GitHub).">
-                    <div class="audit-kpi-title">Total Aktivitas (V1)</div>
+                <article class="audit-kpi-card" title="Jumlah seluruh event telemetri yang tercatat pada tugas ini (Google Docs &amp; GitHub).">
+                    <div class="audit-kpi-top">
+                        <span class="audit-kpi-title">Total Aktivitas (V1)</span>
+                        <span class="audit-kpi-icon is-purple"><?= $taskIcon('activity', 16) ?></span>
+                    </div>
                     <div class="audit-kpi-value is-purple"><?= (int) $totalEvents ?></div>
                     <div class="audit-kpi-desc">Docs: <?= (int) $gdocsEvents ?> · GitHub: <?= (int) $githubEvents ?></div>
                 </article>
                 <article class="audit-kpi-card" title="Total nilai kontribusi bersih setelah lolos validasi struktural WEI V1.">
-                    <div class="audit-kpi-title">Total Filtered Delta (V1)</div>
+                    <div class="audit-kpi-top">
+                        <span class="audit-kpi-title">Total Filtered Delta (V1)</span>
+                        <span class="audit-kpi-icon is-mint"><?= $taskIcon('chart-no-axes-combined', 16) ?></span>
+                    </div>
                     <div class="audit-kpi-value is-mint"><?= number_format($sumFilteredDelta, 2) ?></div>
                     <div class="audit-kpi-desc">Bobot kontribusi sah WEI V1</div>
                 </article>
                 <article class="audit-kpi-card" title="Total nilai mentah sebelum penyaringan validasi V1.">
-                    <div class="audit-kpi-title">Total Raw Delta</div>
+                    <div class="audit-kpi-top">
+                        <span class="audit-kpi-title">Total Raw Delta</span>
+                        <span class="audit-kpi-icon is-blue"><?= $taskIcon('clock', 16) ?></span>
+                    </div>
                     <div class="audit-kpi-value is-blue"><?= number_format($sumRawDelta, 2) ?></div>
                     <div class="audit-kpi-desc">Aktivitas mentah tercatat</div>
                 </article>
                 <article class="audit-kpi-card" title="Event yang lolos pemeriksaan validasi V1.">
-                    <div class="audit-kpi-title">Event Valid (V1)</div>
-                    <div class="audit-kpi-value is-mint">✓ <?= $validEventsCount ?></div>
+                    <div class="audit-kpi-top">
+                        <span class="audit-kpi-title">Evaluasi Valid (V1)</span>
+                        <span class="audit-kpi-icon is-mint"><?= $taskIcon('check-circle', 16) ?></span>
+                    </div>
+                    <div class="audit-kpi-value is-mint"><?= $validEventsCount ?></div>
                     <div class="audit-kpi-desc">Dihitung ke skor WEI resmi</div>
                 </article>
                 <article class="audit-kpi-card" title="Event yang masih menunggu kalibrasi atau verifikasi V1.">
-                    <div class="audit-kpi-title">Event Pending (V1)</div>
-                    <div class="audit-kpi-value is-amber">⏳ <?= $pendingEventsCount ?></div>
+                    <div class="audit-kpi-top">
+                        <span class="audit-kpi-title">Pending (V1)</span>
+                        <span class="audit-kpi-icon is-amber"><?= $taskIcon('clock-3', 16) ?></span>
+                    </div>
+                    <div class="audit-kpi-value is-amber"><?= $pendingEventsCount ?></div>
                     <div class="audit-kpi-desc">Menunggu proses validasi</div>
                 </article>
                 <article class="audit-kpi-card" title="Event yang ditolak atau tidak memenuhi kriteria validasi V1.">
-                    <div class="audit-kpi-title">Event Ditolak (V1)</div>
-                    <div class="audit-kpi-value is-red">✕ <?= $rejectedEventsCount ?></div>
+                    <div class="audit-kpi-top">
+                        <span class="audit-kpi-title">Evaluasi Ditolak (V1)</span>
+                        <span class="audit-kpi-icon is-red"><?= $taskIcon('x-circle', 16) ?></span>
+                    </div>
+                    <div class="audit-kpi-value is-red"><?= $rejectedEventsCount ?></div>
                     <div class="audit-kpi-desc">Tidak dihitung ke WEI V1</div>
                 </article>
             </div>
 
             <!-- DISTRIBUSI KONTRIBUSI WEI V1 -->
             <?php if (!empty($taskWei['members'])): ?>
+                <?php
+                $v1ActiveContributors = count(array_filter($taskWei['members'], static fn(array $m): bool => (float) ($m['filtered_delta'] ?? 0) > 0));
+                $v1TotalMembers = count($taskWei['members']);
+                ?>
                 <div class="audit-dist-box">
-                    <b class="audit-dist-title">
-                        📊 Distribusi Kontribusi Relatif Tugas Ini (WEI V1 · Bobot <?= (int) $taskWei['weight'] ?>×)
-                    </b>
+                    <div class="audit-dist-header">
+                        <div class="audit-dist-title">
+                            <?= $taskIcon('chart-no-axes-combined', 18) ?>
+                            <span>Distribusi Kontribusi Resmi (WEI V1 · Bobot <?= (int) $taskWei['weight'] ?>×)</span>
+                        </div>
+                        <span class="audit-dist-badge is-v1">Perhitungan Resmi V1</span>
+                    </div>
+                    <?php if ($v1ActiveContributors === 1): ?>
+                        <div class="audit-dist-notice">
+                            <?= $taskIcon('info', 15) ?>
+                            <span>Saat ini baru <b>1 anggota</b> yang memiliki kontribusi valid tercatat pada tugas ini<?= $v1TotalMembers > 1 ? ' dari ' . $v1TotalMembers . ' anggota tim' : '' ?>. Persentase 100% mencerminkan aktivitas yang sudah masuk, bukan pemerataan akhir tim.</span>
+                        </div>
+                    <?php endif; ?>
                     <div class="audit-dist-grid">
                         <?php foreach ($taskWei['members'] as $m): ?>
+                            <?php
+                            $pctV1 = (float) ($m['wei_percent'] ?? 0);
+                            $initialsV1 = mb_strtoupper(mb_substr(trim((string) ($m['name'] ?? 'A')), 0, 2));
+                            ?>
                             <div class="audit-dist-card">
                                 <div class="audit-dist-head">
-                                    <b><?= e($m['name']) ?></b>
-                                    <span class="audit-dist-pct"><?= number_format((float) $m['wei_percent'], 1) ?>%</span>
+                                    <div class="audit-dist-member">
+                                        <span class="audit-dist-avatar"><?= e($initialsV1) ?></span>
+                                        <b><?= e($m['name']) ?></b>
+                                    </div>
+                                    <span class="audit-dist-pct"><?= number_format($pctV1, 1) ?>%</span>
                                 </div>
                                 <div class="mini-progress">
-                                    <span style="width:<?= min(100, (float) $m['wei_percent']) ?>%;"></span>
+                                    <span style="width:<?= min(100, max(0, $pctV1)) ?>%;"></span>
                                 </div>
                                 <div class="audit-dist-foot">
                                     <span>Filtered Delta V1: <b><?= number_format((float) $m['filtered_delta'], 2) ?></b></span>
@@ -738,125 +811,302 @@ if ($error !== '') {
                 </div>
             <?php endif; ?>
 
-            <?php if (!$activities): ?>
-                <div class="empty-state">
-                    <b>Belum Ada Aktivitas Tercatat (WEI V1)</b>
-                    <p>Hubungkan resource dokumen, pastikan anggota kelompok beraktivitas menggunakan akun terhubung, lalu jalankan sinkronisasi.</p>
+            <!-- TABEL KONTRIBUSI ANGGOTA (WEI V1) -->
+            <div class="v1-activity-section">
+                <div class="v1-activity-head">
+                    <div>
+                        <h3 class="v1-activity-title">Riwayat Aktivitas &amp; Validasi (WEI V1)</h3>
+                        <p class="v1-activity-sub">Raw Delta adalah nilai aktivitas mentah sebelum validasi; Filtered Delta (V1) adalah nilai sah yang dihitung ke skor WEI resmi.</p>
+                    </div>
                 </div>
-            <?php else: ?>
-                <div class="table-wrap">
-                    <table class="data-table">
-                        <thead>
-                            <tr>
-                                <th>Anggota Mahasiswa</th>
-                                <th>Sumber</th>
-                                <th>Aktivitas</th>
-                                <th>Waktu Pengerjaan</th>
-                                <th>Raw Delta</th>
-                                <th>Filtered Delta (V1)</th>
-                                <th>Status Validasi V1</th>
-                                <th>Indikator</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <?php foreach ($activities as $act): ?>
-                                <?php
-                                $meta = $act['metadata'];
-                                $eventTitle = (string) ($meta['event_type'] ?? $meta['action'] ?? 'Aktivitas');
-                                $description = (string) ($meta['description'] ?? $meta['commit_message'] ?? $meta['document_title'] ?? '');
-                                $valStatus = strtolower(trim((string) ($meta['validation_status'] ?? '')));
-                                $valReason = $meta['validation_reason'] ?? null;
-                                $reasonDescription = trim((string) ($meta['reason_description'] ?? ''));
-                                $isValid = in_array($valStatus, ['valid', 'terverifikasi'], true) && (float) $act['filtered_delta'] > 0;
-                                $auditReasonText = '';
-                                $auditReasonColor = '#ef4444';
-                                if ($isValid) {
-                                    $auditReasonText = $reasonDescription !== ''
-                                        ? $reasonDescription
-                                        : (trim((string) $valReason) !== ''
-                                            ? trim((string) $valReason)
-                                            : 'Aktivitas lolos pemeriksaan struktural FairShare.');
-                                    $auditReasonColor = '#10b981';
-                                } elseif ($reasonDescription !== '') {
-                                    $auditReasonText = $reasonDescription;
-                                } elseif (!empty($valReason)) {
-                                    $auditReasonText = fs_validation_reason_text((string) $valReason);
-                                }
 
-                                $badgeClass = 'waiting';
-                                if ($isValid) {
-                                    $badgeClass = 'good';
-                                } elseif (in_array($valStatus, ['rejected', 'duplicate'], true)) {
-                                    $badgeClass = 'danger';
-                                }
-                                ?>
+                <?php if (!$activities): ?>
+                    <div class="empty-state">
+                        <b>Belum Ada Aktivitas Tercatat (WEI V1)</b>
+                        <p>Hubungkan resource dokumen, pastikan anggota kelompok beraktivitas menggunakan akun terhubung, lalu jalankan sinkronisasi.</p>
+                    </div>
+                <?php else: ?>
+                    <?php
+                    $v1Members = [];
+                    $v1Sources = [];
+                    foreach ($activities as $actItem) {
+                        $uName = trim((string) ($actItem['user_name'] ?? ''));
+                        if ($uName !== '') {
+                            $v1Members[$uName] = $uName;
+                        }
+                        $srcVal = strtolower(trim((string) ($actItem['source'] ?? '')));
+                        if ($srcVal !== '') {
+                            $v1Sources[$srcVal] = strtoupper($srcVal);
+                        }
+                    }
+                    asort($v1Members);
+                    ?>
+                    <div class="v1-filter-bar" data-v1-filter-bar>
+                        <div class="v1-filter-field">
+                            <label for="v1FilterMember"><?= $taskIcon('users', 13) ?> Anggota</label>
+                            <select id="v1FilterMember" data-v1-filter="member">
+                                <option value="all">Semua Anggota</option>
+                                <?php foreach ($v1Members as $mName): ?>
+                                    <option value="<?= e(mb_strtolower($mName)) ?>"><?= e($mName) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                        <div class="v1-filter-field">
+                            <label for="v1FilterSource"><?= $taskIcon('filter', 13) ?> Sumber</label>
+                            <select id="v1FilterSource" data-v1-filter="source">
+                                <option value="all">Semua Sumber</option>
+                                <?php foreach ($v1Sources as $sKey => $sLabel): ?>
+                                    <option value="<?= e($sKey) ?>"><?= e($sLabel) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                        <div class="v1-filter-field">
+                            <label for="v1FilterStatus"><?= $taskIcon('shield-check', 13) ?> Status V1</label>
+                            <select id="v1FilterStatus" data-v1-filter="status">
+                                <option value="all">Semua Status</option>
+                                <option value="good">Valid</option>
+                                <option value="waiting">Pending</option>
+                                <option value="danger">Ditolak</option>
+                            </select>
+                        </div>
+                        <div class="v1-filter-meta">
+                            <span data-v1-filter-count><?= count($activities) ?> aktivitas ditampilkan</span>
+                            <button type="button" class="btn secondary small" data-v1-filter-reset>Reset Filter</button>
+                        </div>
+                    </div>
+
+                    <div class="table-wrap v1-desktop-table-wrap">
+                        <table class="data-table v1-contrib-table">
+                            <thead>
                                 <tr>
-                                    <td><b><?= e($act['user_name'] ?? 'Belum teridentifikasi') ?></b></td>
-                                    <td>
-                                        <span class="pill blue-pill" style="font-size:10px;">
-                                            <?= e(strtoupper((string) $act['source'])) ?>
-                                        </span>
-                                    </td>
-                                    <td>
-                                        <b><?= e($eventTitle) ?></b>
-                                        <?php if ($description !== ''): ?>
-                                            <div class="muted" style="font-size:11px; margin-top:2px;"><?= e($description) ?></div>
-                                        <?php endif; ?>
-                                    </td>
-                                    <td><?= e($formatUtcToLocal((string) $act['activity_timestamp'], 'd M Y H:i:s')) ?></td>
-                                    <td><?= number_format((float) ($act['raw_delta'] ?? 1.0), 2) ?></td>
-                                    <td><b><?= number_format((float) ($act['filtered_delta'] ?? 0.0), 2) ?></b></td>
-                                    <td>
-                                        <span class="status-badge <?= $badgeClass ?>" style="font-size:10px;">
-                                            <?= e($valStatus !== '' ? ucfirst($valStatus) : 'Tercatat') ?>
-                                        </span>
-                                        <?php if ($auditReasonText !== ''): ?>
-                                            <div style="font-size:10.5px; color:<?= e($auditReasonColor) ?>; margin-top:3px;">
-                                                <?= e($auditReasonText) ?>
-                                            </div>
-                                        <?php endif; ?>
-                                    </td>
-                                    <td>
-                                        <?php if ($isValid): ?>
-                                            <span style="color:#10b981; font-weight:800; font-size:12px;" title="Lolos validasi FairShare (Dihitung)">✓ Lolos</span>
-                                        <?php else: ?>
-                                            <span class="muted" style="font-weight:700; font-size:11px;" title="Tidak lolos validasi (Tidak dihitung)">✕ Diabaikan</span>
-                                        <?php endif; ?>
-                                    </td>
+                                    <th style="width:17%;">Anggota</th>
+                                    <th style="width:9%;">Sumber</th>
+                                    <th style="width:27%;">Aktivitas</th>
+                                    <th style="width:15%;">Waktu (WIB)</th>
+                                    <th class="is-num" style="width:9%;">Raw</th>
+                                    <th class="is-num" style="width:10%;">Filtered V1</th>
+                                    <th style="width:13%;">Status V1</th>
                                 </tr>
-                            <?php endforeach; ?>
-                        </tbody>
-                    </table>
-                </div>
-            <?php endif; ?>
+                            </thead>
+                            <tbody>
+                                <?php foreach ($activities as $actIdx => $act): ?>
+                                    <?php
+                                    $meta = $act['metadata'];
+                                    $eventTitle = (string) ($meta['event_type'] ?? $meta['action'] ?? 'Aktivitas');
+                                    $description = (string) ($meta['description'] ?? $meta['commit_message'] ?? $meta['document_title'] ?? '');
+                                    $valStatus = strtolower(trim((string) ($meta['validation_status'] ?? '')));
+                                    $valReason = $meta['validation_reason'] ?? null;
+                                    $reasonDescription = trim((string) ($meta['reason_description'] ?? ''));
+                                    $isValid = in_array($valStatus, ['valid', 'terverifikasi'], true) && (float) $act['filtered_delta'] > 0;
+                                    $auditReasonText = '';
+                                    if ($isValid) {
+                                        $auditReasonText = $reasonDescription !== ''
+                                            ? $reasonDescription
+                                            : (trim((string) $valReason) !== ''
+                                                ? trim((string) $valReason)
+                                                : 'Aktivitas lolos pemeriksaan struktural FairShare.');
+                                    } elseif ($reasonDescription !== '') {
+                                        $auditReasonText = $reasonDescription;
+                                    } elseif (!empty($valReason)) {
+                                        $auditReasonText = fs_validation_reason_text((string) $valReason);
+                                    } else {
+                                        $auditReasonText = 'Aktivitas tidak memenuhi kriteria validasi V1.';
+                                    }
+
+                                    $badgeClass = 'waiting';
+                                    $statusLabel = 'Pending';
+                                    if ($isValid) {
+                                        $badgeClass = 'good';
+                                        $statusLabel = 'Valid';
+                                    } elseif (in_array($valStatus, ['rejected', 'duplicate'], true)) {
+                                        $badgeClass = 'danger';
+                                        $statusLabel = 'Ditolak';
+                                    } elseif ($valStatus !== '') {
+                                        $statusLabel = ucfirst($valStatus);
+                                    }
+
+                                    $v1MemberName = (string) ($act['user_name'] ?? 'Belum teridentifikasi');
+                                    $v1Source = strtolower((string) ($act['source'] ?? ''));
+                                    $v1DetailId = 'v1-act-detail-' . $actIdx;
+                                    ?>
+                                    <tr class="v1-row-main"
+                                        data-v1-row
+                                        data-member="<?= e(mb_strtolower($v1MemberName)) ?>"
+                                        data-source="<?= e($v1Source) ?>"
+                                        data-status="<?= e($badgeClass) ?>"
+                                        data-detail-id="<?= e($v1DetailId) ?>">
+                                        <td>
+                                            <div class="v1-member-name"><?= e($v1MemberName) ?></div>
+                                        </td>
+                                        <td>
+                                            <span class="v1-source-badge is-<?= e($v1Source) ?>">
+                                                <?= $v1Source === 'github' ? $taskIcon('github', 12) : ($v1Source === 'gdocs' ? $taskIcon('file-text', 12) : $taskIcon('activity', 12)) ?>
+                                                <span><?= e(strtoupper($v1Source)) ?></span>
+                                            </span>
+                                        </td>
+                                        <td>
+                                            <div class="v1-act-title"><?= e($eventTitle) ?></div>
+                                            <?php if ($description !== ''): ?>
+                                                <div class="v1-act-desc" title="<?= e($description) ?>"><?= e($description) ?></div>
+                                            <?php endif; ?>
+                                        </td>
+                                        <td class="v1-cell-time"><?= e($formatUtcToLocal((string) $act['activity_timestamp'], 'd M Y H:i')) ?></td>
+                                        <td class="is-num v1-num"><?= number_format((float) ($act['raw_delta'] ?? 1.0), 2) ?></td>
+                                        <td class="is-num v1-num"><b><?= number_format((float) ($act['filtered_delta'] ?? 0.0), 2) ?></b></td>
+                                        <td>
+                                            <div class="v1-status-cell">
+                                                <span class="status-badge <?= $badgeClass ?>" title="<?= e($auditReasonText) ?>">
+                                                    <?= e($statusLabel) ?>
+                                                </span>
+                                                <button type="button"
+                                                        class="v1-detail-btn"
+                                                        onclick="fsToggleV1Detail('<?= e($v1DetailId) ?>', this)"
+                                                        aria-expanded="false"
+                                                        title="Lihat detail validasi">
+                                                    <?= $taskIcon('eye', 14) ?>
+                                                </button>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                    <tr id="<?= e($v1DetailId) ?>" class="v1-detail-row" data-v1-detail-for="<?= e($v1DetailId) ?>">
+                                        <td colspan="7">
+                                            <div class="v1-detail-box">
+                                                <div>
+                                                    <div class="v1-detail-label">Keterangan Validasi V1</div>
+                                                    <div class="v1-detail-text <?= $isValid ? 'is-valid' : 'is-invalid' ?>">
+                                                        <?= $isValid ? $taskIcon('check-circle', 14) : $taskIcon('x-circle', 14) ?>
+                                                        <span><?= e($auditReasonText) ?></span>
+                                                    </div>
+                                                </div>
+                                                <div>
+                                                    <div class="v1-detail-label">Indikator Perhitungan</div>
+                                                    <div class="v1-detail-meta">
+                                                        <?= $isValid ? 'Dihitung ke skor WEI resmi' : 'Diabaikan dari skor WEI resmi' ?> · Waktu lengkap: <?= e($formatUtcToLocal((string) $act['activity_timestamp'], 'd M Y H:i:s')) ?> WIB
+                                                    </div>
+                                                </div>
+                                                <?php if ($description !== ''): ?>
+                                                    <div class="v1-detail-full-desc">
+                                                        <div class="v1-detail-label">Deskripsi Aktivitas</div>
+                                                        <div><?= e($description) ?></div>
+                                                    </div>
+                                                <?php endif; ?>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <!-- Mobile & Tablet Card List (<= 768px) -->
+                    <div class="v1-mobile-list">
+                        <?php foreach ($activities as $actIdx => $act): ?>
+                            <?php
+                            $meta = $act['metadata'];
+                            $eventTitle = (string) ($meta['event_type'] ?? $meta['action'] ?? 'Aktivitas');
+                            $description = (string) ($meta['description'] ?? $meta['commit_message'] ?? $meta['document_title'] ?? '');
+                            $valStatus = strtolower(trim((string) ($meta['validation_status'] ?? '')));
+                            $valReason = $meta['validation_reason'] ?? null;
+                            $reasonDescription = trim((string) ($meta['reason_description'] ?? ''));
+                            $isValid = in_array($valStatus, ['valid', 'terverifikasi'], true) && (float) $act['filtered_delta'] > 0;
+                            $auditReasonText = $isValid
+                                ? ($reasonDescription !== '' ? $reasonDescription : (trim((string) $valReason) !== '' ? trim((string) $valReason) : 'Aktivitas lolos pemeriksaan struktural FairShare.'))
+                                : ($reasonDescription !== '' ? $reasonDescription : (!empty($valReason) ? fs_validation_reason_text((string) $valReason) : 'Aktivitas tidak memenuhi kriteria validasi V1.'));
+                            $badgeClass = $isValid ? 'good' : (in_array($valStatus, ['rejected', 'duplicate'], true) ? 'danger' : 'waiting');
+                            $statusLabel = $isValid ? 'Valid' : (in_array($valStatus, ['rejected', 'duplicate'], true) ? 'Ditolak' : ($valStatus !== '' ? ucfirst($valStatus) : 'Pending'));
+                            $v1MemberName = (string) ($act['user_name'] ?? 'Belum teridentifikasi');
+                            $v1Source = strtolower((string) ($act['source'] ?? ''));
+                            $v1MobDetailId = 'v1-mob-detail-' . $actIdx;
+                            ?>
+                            <article class="v1-mobile-card"
+                                     data-v1-card
+                                     data-member="<?= e(mb_strtolower($v1MemberName)) ?>"
+                                     data-source="<?= e($v1Source) ?>"
+                                     data-status="<?= e($badgeClass) ?>">
+                                <div class="v1-mobile-head">
+                                    <b><?= e($v1MemberName) ?></b>
+                                    <div class="v1-mobile-badges">
+                                        <span class="v1-source-badge is-<?= e($v1Source) ?>"><?= e(strtoupper($v1Source)) ?></span>
+                                        <span class="status-badge <?= $badgeClass ?>"><?= e($statusLabel) ?></span>
+                                    </div>
+                                </div>
+                                <div class="v1-mobile-activity">
+                                    <b><?= e($eventTitle) ?></b>
+                                    <?php if ($description !== ''): ?>
+                                        <p><?= e($description) ?></p>
+                                    <?php endif; ?>
+                                </div>
+                                <div class="v1-mobile-metrics">
+                                    <div><span>Waktu</span><b><?= e($formatUtcToLocal((string) $act['activity_timestamp'], 'd M Y H:i')) ?> WIB</b></div>
+                                    <div><span>Raw / Filtered V1</span><b><?= number_format((float) ($act['raw_delta'] ?? 1.0), 2) ?> / <?= number_format((float) ($act['filtered_delta'] ?? 0.0), 2) ?></b></div>
+                                </div>
+                                <button type="button" class="v1-mobile-toggle" onclick="fsToggleV1Detail('<?= e($v1MobDetailId) ?>', this)" aria-expanded="false">
+                                    <?= $taskIcon('eye', 14) ?>
+                                    <span>Detail Validasi</span>
+                                    <?= $taskIcon('chevron-down', 14) ?>
+                                </button>
+                                <div id="<?= e($v1MobDetailId) ?>" class="v1-mobile-detail">
+                                    <div class="v1-detail-text <?= $isValid ? 'is-valid' : 'is-invalid' ?>">
+                                        <?= $isValid ? $taskIcon('check-circle', 14) : $taskIcon('x-circle', 14) ?>
+                                        <span><?= e($auditReasonText) ?></span>
+                                    </div>
+                                    <div class="v1-detail-meta" style="margin-top:6px;">
+                                        <?= $isValid ? 'Dihitung ke skor WEI resmi' : 'Diabaikan dari skor WEI resmi' ?>
+                                    </div>
+                                </div>
+                            </article>
+                        <?php endforeach; ?>
+                    </div>
+                <?php endif; ?>
+            </div>
         </div>
 
         <div id="audit-v2-panel" class="audit-mode-pane" <?= $auditMode !== 'v2' ? 'hidden' : '' ?>>
             <div class="audit-mode-banner is-v2">
-                <span>ℹ️</span>
+                <span class="audit-banner-icon"><?= $taskIcon('info', 17) ?></span>
                 <div>
                     <strong>Mode Aktif: Shadow V2 — Evaluasi Eksperimental.</strong>
-                    Shadow V2 adalah evaluasi eksperimental dan tidak memengaruhi nilai WEI resmi.
+                    Shadow V2 merupakan evaluasi eksperimental dan tidak memengaruhi nilai WEI resmi.
                 </div>
             </div>
 
             <!-- DISTRIBUSI BOBOT EVALUASI V2 (DIHITUNG DARI DATASET V2 SAJA) -->
             <div class="audit-dist-box is-v2">
-                <b class="audit-dist-title">
-                    📊 Distribusi Bobot Evaluasi V2 per Kontributor (Total Bobot V2: <?= number_format((float) $v2Summary['total_weight'], 2) ?>)
-                </b>
+                <div class="audit-dist-header">
+                    <div class="audit-dist-title">
+                        <?= $taskIcon('chart-no-axes-combined', 18) ?>
+                        <span>Distribusi Bobot Evaluasi V2 per Kontributor (Total Bobot V2: <?= number_format((float) $v2Summary['total_weight'], 2) ?>)</span>
+                    </div>
+                    <span class="audit-dist-badge is-v2">Evaluasi Eksperimental V2</span>
+                </div>
                 <?php if (empty($v2Summary['members'])): ?>
-                    <p class="muted" style="font-size:12px; margin:4px 0 0;">Belum ada event berstatus <b>Valid</b> pada evaluasi Shadow V2 untuk tugas ini.</p>
+                    <p class="muted" style="font-size:12px; margin:4px 0 0;">Belum ada aktivitas yang memenuhi evaluasi Shadow V2 untuk tugas ini.</p>
                 <?php else: ?>
+                    <?php
+                    $v2ActiveContributors = count(array_filter($v2Summary['members'], static fn(array $m): bool => (float) ($m['total_weight'] ?? 0) > 0));
+                    ?>
+                    <?php if ($v2ActiveContributors === 1): ?>
+                        <div class="audit-dist-notice">
+                            <?= $taskIcon('info', 15) ?>
+                            <span>Saat ini baru <b>1 kontributor</b> yang memiliki bobot evaluasi V2 pada tugas ini. Persentase mencerminkan proporsi evaluasi V2 sementara, bukan nilai WEI resmi.</span>
+                        </div>
+                    <?php endif; ?>
                     <div class="audit-dist-grid">
                         <?php foreach ($v2Summary['members'] as $m): ?>
+                            <?php
+                            $pctV2 = (float) ($m['share_pct'] ?? 0);
+                            $initialsV2 = mb_strtoupper(mb_substr(trim((string) ($m['name'] ?? 'A')), 0, 2));
+                            ?>
                             <div class="audit-dist-card">
                                 <div class="audit-dist-head">
-                                    <b><?= e($m['name']) ?></b>
-                                    <span class="audit-dist-pct is-mint"><?= number_format((float) $m['share_pct'], 1) ?>%</span>
+                                    <div class="audit-dist-member">
+                                        <span class="audit-dist-avatar is-mint"><?= e($initialsV2) ?></span>
+                                        <b><?= e($m['name']) ?></b>
+                                    </div>
+                                    <span class="audit-dist-pct is-mint"><?= number_format($pctV2, 1) ?>%</span>
                                 </div>
                                 <div class="mini-progress green-progress">
-                                    <span style="width:<?= min(100, (float) $m['share_pct']) ?>%;"></span>
+                                    <span style="width:<?= min(100, max(0, $pctV2)) ?>%;"></span>
                                 </div>
                                 <div class="audit-dist-foot">
                                     <span>Bobot Evaluasi V2: <b><?= number_format((float) $m['total_weight'], 2) ?></b></span>
@@ -873,25 +1123,97 @@ if ($error !== '') {
         </div>
     </section>
 
-    <!-- PANEL 4: ZONA BAHAYA (HAPUS TUGAS) -->
-    <section class="danger-zone-panel">
-        <div class="danger-zone-content">
-            <div>
-                <b class="danger-zone-title">Hapus Tugas Ini</b>
-                <span class="danger-zone-desc">
-                    Tindakan ini akan menghapus tugas ini secara permanen dari WBS kelompok. Data telemetry terkait juga akan dibersihkan.
-                </span>
+    <?php if ($canManageResource): ?>
+        <!-- PANEL 4: ZONA BAHAYA (HAPUS TUGAS) -->
+        <section class="danger-zone-panel">
+            <div class="danger-zone-content">
+                <div>
+                    <b class="danger-zone-title">Hapus Tugas Ini</b>
+                    <span class="danger-zone-desc">
+                        Tindakan ini akan menghapus tugas ini secara permanen dari WBS kelompok. Data telemetry terkait juga akan dibersihkan.
+                    </span>
+                </div>
+                <form method="post" onsubmit="return confirm('Apakah kamu yakin ingin menghapus tugas ini secara permanen? Data telemetry terkait juga akan dibersihkan.');">
+                    <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+                    <input type="hidden" name="task_id" value="<?= e($taskId) ?>">
+                    <input type="hidden" name="action" value="delete_task">
+                    <button class="btn danger task-btn-icon" type="submit">
+                        <?= $taskIcon('trash-2', 15) ?>
+                        <span>Hapus Tugas Secara Permanen</span>
+                    </button>
+                </form>
             </div>
-            <form method="post" onsubmit="return confirm('Apakah kamu yakin ingin menghapus tugas ini secara permanen? Data telemetry terkait juga akan dibersihkan.');">
-                <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
-                <input type="hidden" name="task_id" value="<?= e($taskId) ?>">
-                <input type="hidden" name="action" value="delete_task">
-                <button class="btn danger" type="submit" style="background:#dc2626; color:#fff; border-color:#dc2626;">
-                    🗑 Hapus Tugas Secara Permanen
-                </button>
-            </form>
-        </div>
-    </section>
+        </section>
+    <?php endif; ?>
 </div>
+
+<script>
+function fsToggleV1Detail(detailId, triggerEl) {
+    var el = document.getElementById(detailId);
+    if (!el) return;
+    var isOpen = el.classList.toggle('open');
+    if (triggerEl && typeof triggerEl.setAttribute === 'function') {
+        triggerEl.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+    }
+}
+
+(function () {
+    var bar = document.querySelector('[data-v1-filter-bar]');
+    if (!bar) return;
+    var memberSel = bar.querySelector('[data-v1-filter="member"]');
+    var sourceSel = bar.querySelector('[data-v1-filter="source"]');
+    var statusSel = bar.querySelector('[data-v1-filter="status"]');
+    var resetBtn = bar.querySelector('[data-v1-filter-reset]');
+    var countEl = bar.querySelector('[data-v1-filter-count]');
+    var rows = Array.prototype.slice.call(document.querySelectorAll('[data-v1-row]'));
+    var cards = Array.prototype.slice.call(document.querySelectorAll('[data-v1-card]'));
+
+    function applyV1Filter() {
+        var m = memberSel ? memberSel.value : 'all';
+        var s = sourceSel ? sourceSel.value : 'all';
+        var st = statusSel ? statusSel.value : 'all';
+        var visible = 0;
+
+        rows.forEach(function (row) {
+            var match = (m === 'all' || row.dataset.member === m)
+                && (s === 'all' || row.dataset.source === s)
+                && (st === 'all' || row.dataset.status === st);
+            row.style.display = match ? '' : 'none';
+            var det = document.getElementById(row.dataset.detailId || '');
+            if (det && !match) {
+                det.classList.remove('open');
+                det.style.display = 'none';
+            } else if (det && match) {
+                det.style.display = '';
+            }
+            if (match) visible++;
+        });
+
+        cards.forEach(function (card) {
+            var match = (m === 'all' || card.dataset.member === m)
+                && (s === 'all' || card.dataset.source === s)
+                && (st === 'all' || card.dataset.status === st);
+            card.style.display = match ? '' : 'none';
+        });
+
+        if (countEl) {
+            countEl.textContent = visible + ' aktivitas ditampilkan';
+        }
+    }
+
+    [memberSel, sourceSel, statusSel].forEach(function (el) {
+        if (el) el.addEventListener('change', applyV1Filter);
+    });
+
+    if (resetBtn) {
+        resetBtn.addEventListener('click', function () {
+            if (memberSel) memberSel.value = 'all';
+            if (sourceSel) sourceSel.value = 'all';
+            if (statusSel) statusSel.value = 'all';
+            applyV1Filter();
+        });
+    }
+})();
+</script>
 
 <?php layout_end(); ?>
