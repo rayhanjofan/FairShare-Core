@@ -1112,6 +1112,32 @@ function fs_github_resolve_verified_user_id(PDO $pdo, string $githubNumericUserI
 }
 
 /**
+ * Extract normalized commit message from either GitHub REST API (`commit.message`)
+ * or webhook/normalized payload (`message`).
+ */
+function fs_github_extract_commit_message(array $commit): string
+{
+    $nested = is_array($commit['commit'] ?? null) ? (string) ($commit['commit']['message'] ?? '') : '';
+    $direct = (string) ($commit['message'] ?? '');
+    $raw = trim($nested !== '' ? $nested : $direct);
+    return $raw !== '' ? mb_substr($raw, 0, 1000) : '';
+}
+
+/**
+ * Extract the first non-empty line of a commit message for compact UI display.
+ */
+function fs_github_extract_commit_title(string $message): string
+{
+    $trimmed = trim($message);
+    if ($trimmed === '') {
+        return '';
+    }
+    $firstLine = strtok($trimmed, "\r\n");
+    $title = $firstLine !== false ? trim((string) $firstLine) : '';
+    return $title !== '' ? mb_substr($title, 0, 200) : '';
+}
+
+/**
  * Validate and ingest normalized commit items into telemetry_logs without double-counting.
  * Each commit item: ['sha' => string, 'timestamp' => string, 'author_github_id' => ?string, 'message' => ?string]
  * @return array{inserted:int,valid:int,unattributed:int,skipped_duplicates:int}
@@ -1197,12 +1223,8 @@ function fs_github_ingest_commits(
             }
         }
 
-        $rawCommitMsg = trim((string) ($commit['message'] ?? ''));
-        $commitTitle = '';
-        if ($rawCommitMsg !== '') {
-            $firstLine = strtok($rawCommitMsg, "\r\n");
-            $commitTitle = $firstLine !== false ? trim((string) $firstLine) : '';
-        }
+        $rawCommitMsg = fs_github_extract_commit_message($commit);
+        $commitTitle = fs_github_extract_commit_title($rawCommitMsg);
 
         $metadata = [
             'validation_status' => $validation['validation_status'],
@@ -1217,10 +1239,10 @@ function fs_github_ingest_commits(
             'repository' => $repositoryFullName,
         ];
         if ($rawCommitMsg !== '') {
-            $metadata['commit_message'] = mb_substr($rawCommitMsg, 0, 1000);
+            $metadata['commit_message'] = $rawCommitMsg;
         }
         if ($commitTitle !== '') {
-            $metadata['commit_title'] = mb_substr($commitTitle, 0, 200);
+            $metadata['commit_title'] = $commitTitle;
         }
         if ($normalizedAuthorId !== null) {
             $metadata['github_user_id'] = $normalizedAuthorId;
@@ -1435,6 +1457,64 @@ function fs_github_reattribute_unattributed_events(
     }
 
     return $reattributed;
+}
+
+/**
+ * Enrich existing GitHub telemetry_logs rows that are missing `commit_title`
+ * by merging only `commit_title`, `commit_message`, and `commit_short_sha` into JSONB metadata.
+ * Preserves user_id, raw_delta, filtered_delta, and _fairshare_validation_v2.
+ */
+function fs_github_enrich_existing_commit_titles(PDO $pdo, string $taskId, array $normalizedCommits): int
+{
+    if (!valid_uuid($taskId) || $normalizedCommits === []) {
+        return 0;
+    }
+
+    $updStmt = $pdo->prepare(<<<'SQL'
+        UPDATE public.telemetry_logs
+        SET metadata = COALESCE(metadata, '{}'::jsonb) || CAST(:patch AS JSONB)
+        WHERE task_id = CAST(:task_id AS UUID)
+          AND source = 'github'
+          AND external_id = :external_id
+          AND COALESCE(NULLIF(TRIM(metadata->>'commit_title'), ''), '') = ''
+    SQL);
+
+    $updated = 0;
+    $seen = [];
+    foreach ($normalizedCommits as $commit) {
+        if (!is_array($commit)) {
+            continue;
+        }
+        $sha = strtolower(trim((string) ($commit['sha'] ?? '')));
+        if ($sha === '' || !preg_match('/^[0-9a-f]{7,64}$/', $sha)) {
+            continue;
+        }
+        $extId = 'github:commit:' . $sha;
+        if (isset($seen[$extId])) {
+            continue;
+        }
+        $seen[$extId] = true;
+
+        $msg = fs_github_extract_commit_message($commit);
+        $title = fs_github_extract_commit_title($msg);
+        if ($title === '') {
+            continue;
+        }
+
+        $patch = [
+            'commit_title' => $title,
+            'commit_message' => $msg,
+            'commit_short_sha' => substr($sha, 0, 7),
+        ];
+        $updStmt->execute([
+            'patch' => json_encode($patch, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+            'task_id' => $taskId,
+            'external_id' => $extId,
+        ]);
+        $updated += $updStmt->rowCount();
+    }
+
+    return $updated;
 }
 
 function fs_github_link_task_repository(PDO $pdo, string $taskId, ?callable $transport = null): array
@@ -1655,7 +1735,7 @@ function fs_github_sync_task(string $taskId, ?PDO $pdo = null, ?callable $transp
                     'sha' => (string) $item['sha'],
                     'timestamp' => (string) ($authorMeta['date'] ?? ($committerMeta['date'] ?? '')),
                     'author_github_id' => $authorObj['id'] ?? null,
-                    'message' => (string) ($commitData['message'] ?? ''),
+                    'message' => fs_github_extract_commit_message($item),
                 ];
             }
 
@@ -1678,6 +1758,7 @@ function fs_github_sync_task(string $taskId, ?PDO $pdo = null, ?callable $transp
                 $detailFetcher
             );
             $result['reattributed'] = fs_github_reattribute_unattributed_events($pdo, $taskId, $taskContext);
+            $result['enriched_titles'] = fs_github_enrich_existing_commit_titles($pdo, $taskId, $normalizedCommits);
         } finally {
             unset($token);
         }
@@ -2168,7 +2249,7 @@ function fs_github_backfill_task(
                     'sha' => $sha,
                     'timestamp' => (string) ($authorMeta['date'] ?? ($committerMeta['date'] ?? '')),
                     'author_github_id' => $authorObj['id'] ?? null,
-                    'message' => (string) ($commitData['message'] ?? ''),
+                    'message' => fs_github_extract_commit_message($item),
                 ];
                 $extIds[] = 'github:commit:' . $sha;
             }
@@ -2232,6 +2313,7 @@ function fs_github_backfill_task(
                 $safeBatch
             );
             $stats['reattributed'] = fs_github_reattribute_unattributed_events($pdo, $taskId, $taskContext);
+            $stats['enriched_titles'] = fs_github_enrich_existing_commit_titles($pdo, $taskId, $normalizedCommits);
         } finally {
             unset($token);
         }
@@ -2665,7 +2747,7 @@ function fs_github_handle_webhook_event(
                 'sha' => $sha,
                 'timestamp' => (string) ($c['timestamp'] ?? ''),
                 'author_github_id' => $authorId,
-                'message' => (string) ($c['message'] ?? ''),
+                'message' => fs_github_extract_commit_message($c),
                 'detail' => $prefetchedDetail,
             ];
         }
