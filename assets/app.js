@@ -65,8 +65,19 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   document.querySelectorAll("[data-copy]").forEach((b) =>
     b.addEventListener("click", async () => {
+      const labelEl = b.querySelector("[data-copy-label]");
+      const originalText = labelEl ? labelEl.textContent : "";
+      const feedbackText = b.getAttribute("data-copy-feedback") || "Tersalin";
       try {
         await navigator.clipboard.writeText(b.dataset.copy);
+        if (labelEl) {
+          labelEl.textContent = feedbackText;
+          b.classList.add("is-copied");
+          setTimeout(() => {
+            labelEl.textContent = originalText;
+            b.classList.remove("is-copied");
+          }, 1800);
+        }
         toast(b.dataset.copyMessage || "Kode berhasil disalin");
       } catch {
         toast("Kode: " + b.dataset.copy);
@@ -1243,5 +1254,60 @@ document.addEventListener("DOMContentLoaded", () => {
 
     selectEl.addEventListener("change", syncPmWithMembers);
     syncPmWithMembers();
+  });
+});
+
+// Teams & Class Detail: Global confirmation modals for Leave Team & Remove Member
+document.addEventListener("DOMContentLoaded", () => {
+  const leaveModal = document.getElementById("leaveTeamModal");
+  const leaveIdEl = document.getElementById("leaveTeamId");
+  const leaveNameEl = document.getElementById("leaveTeamName");
+
+  document.querySelectorAll("[data-leave-team-open]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (!leaveModal) return;
+      if (leaveIdEl) leaveIdEl.value = btn.getAttribute("data-team-id") || "";
+      if (leaveNameEl) leaveNameEl.textContent = btn.getAttribute("data-team-name") || "-";
+      leaveModal.hidden = false;
+    });
+  });
+
+  const removeModal = document.getElementById("removeMemberModal");
+  const rmTeamIdEl = document.getElementById("removeMemberTeamId");
+  const rmUserIdEl = document.getElementById("removeMemberUserId");
+  const rmTeamNameEl = document.getElementById("removeMemberTeamName");
+  const rmUserNameEl = document.getElementById("removeMemberUserName");
+
+  document.querySelectorAll("[data-remove-member-open]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (!removeModal) return;
+      if (rmTeamIdEl) rmTeamIdEl.value = btn.getAttribute("data-team-id") || "";
+      if (rmUserIdEl) rmUserIdEl.value = btn.getAttribute("data-member-id") || "";
+      if (rmTeamNameEl) rmTeamNameEl.textContent = btn.getAttribute("data-team-name") || "-";
+      if (rmUserNameEl) rmUserNameEl.textContent = btn.getAttribute("data-member-name") || "-";
+      removeModal.hidden = false;
+    });
+  });
+
+  // Ensure modal close, backdrop click, and Escape always work even on pages without [data-team-action-root]
+  document.querySelectorAll("[data-modal-close]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const modalId = btn.getAttribute("data-modal-close");
+      const target = modalId ? document.getElementById(modalId) : btn.closest(".modal-overlay");
+      if (target) target.hidden = true;
+    });
+  });
+
+  document.querySelectorAll(".modal-overlay").forEach((overlay) => {
+    overlay.addEventListener("click", (e) => {
+      if (e.target === overlay) overlay.hidden = true;
+    });
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    [leaveModal, removeModal].forEach((m) => {
+      if (m && !m.hidden) m.hidden = true;
+    });
   });
 });

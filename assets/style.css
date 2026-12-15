@@ -11866,3 +11866,145 @@ input[type="radio"],
     grid-template-columns: 1fr;
   }
 }
+
+/* ==========================================================================
+   TEAMS & CLASS DETAIL: MEMBER CHIPS, COPY FEEDBACK, CARD FOOTER & MODALS
+   ========================================================================== */
+.group-pm-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.group-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.group-copy-btn.is-copied {
+  border-color: #10b981;
+  color: #047857;
+  background: rgba(16, 185, 129, 0.1);
+}
+
+:root[data-theme="dark"] .group-copy-btn.is-copied {
+  border-color: #2dd4bf;
+  color: #5eead4;
+  background: rgba(45, 212, 191, 0.14);
+}
+
+.group-member-list,
+.team-member-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.member-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px 5px 6px;
+  max-width: 100%;
+}
+
+.member-chip .chip-remove {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #94a3b8;
+  padding: 0;
+  margin-left: 2px;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.member-chip .chip-remove:hover {
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.3);
+  color: #dc2626;
+}
+
+:root[data-theme="dark"] .member-chip .chip-remove {
+  color: #94a3b8;
+}
+
+:root[data-theme="dark"] .member-chip .chip-remove:hover {
+  background: rgba(239, 68, 68, 0.18);
+  border-color: rgba(248, 113, 113, 0.36);
+  color: #fca5a5;
+}
+
+.team-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-top: 14px;
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+.team-foot-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.team-pm-leave-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.modal-confirm-card {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+:root[data-theme="dark"] .modal-confirm-card {
+  background: #0b0f19;
+  border-color: var(--line);
+}
+
+.modal-confirm-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12.5px;
+  flex-wrap: wrap;
+}
+
+.modal-confirm-row span {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.modal-confirm-row strong {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.modal-confirm-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--muted);
+}
