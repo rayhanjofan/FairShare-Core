@@ -908,6 +908,58 @@ if ($error !== '') {
                         </div>
                     </div>
 
+                    <?php
+                    $resolveActivityDisplay = static function (array $act): array {
+                        $meta = is_array($act['metadata'] ?? null) ? $act['metadata'] : [];
+                        $source = strtolower(trim((string) ($act['source'] ?? '')));
+                        $rawEventType = trim((string) ($meta['event_type'] ?? $meta['action'] ?? ''));
+                        $rawCommitMsg = trim((string) ($meta['commit_message'] ?? $meta['message'] ?? $meta['description'] ?? $meta['title'] ?? $meta['summary'] ?? ''));
+                        $explicitCommitTitle = trim((string) ($meta['commit_title'] ?? ''));
+                        $rawSha = trim((string) ($meta['commit_sha'] ?? $meta['sha'] ?? ''));
+                        if ($rawSha === '' && $source === 'github') {
+                            $extId = trim((string) ($act['external_id'] ?? ''));
+                            if (str_starts_with($extId, 'github:commit:')) {
+                                $rawSha = substr($extId, strlen('github:commit:'));
+                            }
+                        }
+                        $shortSha = trim((string) ($meta['commit_short_sha'] ?? ''));
+                        if ($shortSha === '' && $rawSha !== '') {
+                            $shortSha = substr($rawSha, 0, 7);
+                        }
+
+                        if ($source === 'github') {
+                            $title = $explicitCommitTitle;
+                            if ($title === '' && $rawCommitMsg !== '') {
+                                $firstLine = strtok($rawCommitMsg, "\r\n");
+                                $title = $firstLine !== false ? trim((string) $firstLine) : '';
+                            }
+                            if ($title === '') {
+                                $title = 'Commit GitHub';
+                            }
+                            return [
+                                'title' => $title,
+                                'subline' => '',
+                                'full_detail' => $rawCommitMsg !== '' ? $rawCommitMsg : $title,
+                                'short_sha' => $shortSha,
+                                'full_sha' => $rawSha,
+                            ];
+                        }
+
+                        $description = trim((string) ($meta['description'] ?? $meta['document_title'] ?? ''));
+                        if ($rawEventType === '' || in_array(strtolower($rawEventType), ['aktivitas', 'activity'], true)) {
+                            $title = $source === 'gdocs' ? 'Edit Google Docs' : 'Aktivitas Tugas';
+                        } else {
+                            $title = ucwords(str_replace(['_', '-'], ' ', $rawEventType));
+                        }
+                        return [
+                            'title' => $title,
+                            'subline' => $description,
+                            'full_detail' => $description,
+                            'short_sha' => '',
+                            'full_sha' => '',
+                        ];
+                    };
+                    ?>
                     <div class="table-wrap v1-desktop-table-wrap">
                         <table class="data-table v1-contrib-table">
                             <thead>
@@ -925,16 +977,13 @@ if ($error !== '') {
                                 <?php foreach ($activities as $actIdx => $act): ?>
                                     <?php
                                     $meta = $act['metadata'];
-                                    $rawEventType = trim((string) ($meta['event_type'] ?? $meta['action'] ?? ''));
                                     $v1Source = strtolower((string) ($act['source'] ?? ''));
-                                    $description = trim((string) ($meta['description'] ?? $meta['commit_message'] ?? $meta['document_title'] ?? ''));
-                                    if ($rawEventType === '' || in_array(strtolower($rawEventType), ['aktivitas', 'activity'], true)) {
-                                        $eventTitle = $v1Source === 'github'
-                                            ? 'Commit GitHub'
-                                            : ($v1Source === 'gdocs' ? 'Edit Google Docs' : 'Aktivitas Tugas');
-                                    } else {
-                                        $eventTitle = ucwords(str_replace(['_', '-'], ' ', $rawEventType));
-                                    }
+                                    $actDisplay = $resolveActivityDisplay($act);
+                                    $eventTitle = $actDisplay['title'];
+                                    $subline = $actDisplay['subline'];
+                                    $fullDetail = $actDisplay['full_detail'];
+                                    $shortSha = $actDisplay['short_sha'];
+                                    $fullSha = $actDisplay['full_sha'];
                                     $valStatus = strtolower(trim((string) ($meta['validation_status'] ?? '')));
                                     $valReason = $meta['validation_reason'] ?? null;
                                     $reasonDescription = trim((string) ($meta['reason_description'] ?? ''));
@@ -986,9 +1035,14 @@ if ($error !== '') {
                                             </span>
                                         </td>
                                         <td>
-                                            <div class="v1-act-title"><?= e($eventTitle) ?></div>
-                                            <?php if ($description !== ''): ?>
-                                                <div class="v1-act-desc" title="<?= e($description) ?>"><?= e($description) ?></div>
+                                            <div class="v1-act-head">
+                                                <span class="v1-act-title" title="<?= e($eventTitle) ?>"><?= e($eventTitle) ?></span>
+                                                <?php if ($shortSha !== ''): ?>
+                                                    <code class="v1-commit-sha" title="<?= e($fullSha !== '' ? $fullSha : $shortSha) ?>"><?= e($shortSha) ?></code>
+                                                <?php endif; ?>
+                                            </div>
+                                            <?php if ($subline !== ''): ?>
+                                                <div class="v1-act-desc" title="<?= e($subline) ?>"><?= e($subline) ?></div>
                                             <?php endif; ?>
                                         </td>
                                         <td class="v1-cell-time"><?= e($formatUtcToLocal((string) $act['activity_timestamp'], 'd M Y H:i')) ?></td>
@@ -1025,10 +1079,15 @@ if ($error !== '') {
                                                         <?= $isValid ? 'Dihitung ke skor WEI resmi' : 'Diabaikan dari skor WEI resmi' ?> · Waktu lengkap: <?= e($formatUtcToLocal((string) $act['activity_timestamp'], 'd M Y H:i:s')) ?> WIB
                                                     </div>
                                                 </div>
-                                                <?php if ($description !== ''): ?>
+                                                <?php if ($fullDetail !== '' || $fullSha !== ''): ?>
                                                     <div class="v1-detail-full-desc">
-                                                        <div class="v1-detail-label">Deskripsi Aktivitas</div>
-                                                        <div><?= e($description) ?></div>
+                                                        <div class="v1-detail-label"><?= $v1Source === 'github' ? 'Detail Commit GitHub' : 'Deskripsi Aktivitas' ?></div>
+                                                        <?php if ($fullDetail !== ''): ?>
+                                                            <div><?= nl2br(e($fullDetail)) ?></div>
+                                                        <?php endif; ?>
+                                                        <?php if ($fullSha !== ''): ?>
+                                                            <div class="v1-detail-sha-row">SHA: <code class="v1-commit-sha"><?= e($fullSha) ?></code></div>
+                                                        <?php endif; ?>
                                                     </div>
                                                 <?php endif; ?>
                                             </div>
@@ -1044,16 +1103,13 @@ if ($error !== '') {
                         <?php foreach ($activities as $actIdx => $act): ?>
                             <?php
                             $meta = $act['metadata'];
-                            $rawEventType = trim((string) ($meta['event_type'] ?? $meta['action'] ?? ''));
                             $v1Source = strtolower((string) ($act['source'] ?? ''));
-                            $description = trim((string) ($meta['description'] ?? $meta['commit_message'] ?? $meta['document_title'] ?? ''));
-                            if ($rawEventType === '' || in_array(strtolower($rawEventType), ['aktivitas', 'activity'], true)) {
-                                $eventTitle = $v1Source === 'github'
-                                    ? 'Commit GitHub'
-                                    : ($v1Source === 'gdocs' ? 'Edit Google Docs' : 'Aktivitas Tugas');
-                            } else {
-                                $eventTitle = ucwords(str_replace(['_', '-'], ' ', $rawEventType));
-                            }
+                            $actDisplay = $resolveActivityDisplay($act);
+                            $eventTitle = $actDisplay['title'];
+                            $subline = $actDisplay['subline'];
+                            $fullDetail = $actDisplay['full_detail'];
+                            $shortSha = $actDisplay['short_sha'];
+                            $fullSha = $actDisplay['full_sha'];
                             $valStatus = strtolower(trim((string) ($meta['validation_status'] ?? '')));
                             $valReason = $meta['validation_reason'] ?? null;
                             $reasonDescription = trim((string) ($meta['reason_description'] ?? ''));
@@ -1080,9 +1136,14 @@ if ($error !== '') {
                                     </div>
                                 </div>
                                 <div class="v1-mobile-activity">
-                                    <b><?= e($eventTitle) ?></b>
-                                    <?php if ($description !== ''): ?>
-                                        <p><?= e($description) ?></p>
+                                    <div class="v1-act-head">
+                                        <b><?= e($eventTitle) ?></b>
+                                        <?php if ($shortSha !== ''): ?>
+                                            <code class="v1-commit-sha" title="<?= e($fullSha !== '' ? $fullSha : $shortSha) ?>"><?= e($shortSha) ?></code>
+                                        <?php endif; ?>
+                                    </div>
+                                    <?php if ($subline !== ''): ?>
+                                        <p><?= e($subline) ?></p>
                                     <?php endif; ?>
                                 </div>
                                 <div class="v1-mobile-metrics">
@@ -1102,6 +1163,15 @@ if ($error !== '') {
                                     <div class="v1-detail-meta" style="margin-top:6px;">
                                         <?= $isValid ? 'Dihitung ke skor WEI resmi' : 'Diabaikan dari skor WEI resmi' ?>
                                     </div>
+                                    <?php if ($fullDetail !== '' && $fullDetail !== $eventTitle): ?>
+                                        <div class="v1-detail-full-desc" style="margin-top:6px;">
+                                            <div class="v1-detail-label"><?= $v1Source === 'github' ? 'Pesan Commit Lengkap' : 'Deskripsi' ?></div>
+                                            <div><?= nl2br(e($fullDetail)) ?></div>
+                                        </div>
+                                    <?php endif; ?>
+                                    <?php if ($fullSha !== ''): ?>
+                                        <div class="v1-detail-sha-row">SHA: <code class="v1-commit-sha"><?= e($fullSha) ?></code></div>
+                                    <?php endif; ?>
                                 </div>
                             </article>
                         <?php endforeach; ?>

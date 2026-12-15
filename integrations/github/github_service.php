@@ -1197,6 +1197,13 @@ function fs_github_ingest_commits(
             }
         }
 
+        $rawCommitMsg = trim((string) ($commit['message'] ?? ''));
+        $commitTitle = '';
+        if ($rawCommitMsg !== '') {
+            $firstLine = strtok($rawCommitMsg, "\r\n");
+            $commitTitle = $firstLine !== false ? trim((string) $firstLine) : '';
+        }
+
         $metadata = [
             'validation_status' => $validation['validation_status'],
             'validation_reason' => $validation['validation_reason'],
@@ -1206,8 +1213,15 @@ function fs_github_ingest_commits(
             'actor_attributed' => $validation['actor_attributed'],
             'attribution_method' => $validation['attribution_method'],
             'commit_sha' => $sha,
+            'commit_short_sha' => substr($sha, 0, 7),
             'repository' => $repositoryFullName,
         ];
+        if ($rawCommitMsg !== '') {
+            $metadata['commit_message'] = mb_substr($rawCommitMsg, 0, 1000);
+        }
+        if ($commitTitle !== '') {
+            $metadata['commit_title'] = mb_substr($commitTitle, 0, 200);
+        }
         if ($normalizedAuthorId !== null) {
             $metadata['github_user_id'] = $normalizedAuthorId;
         }
