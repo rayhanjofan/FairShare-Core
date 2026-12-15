@@ -532,7 +532,7 @@ echo '<section class="welcome-banner">
         </section>
     <?php endif; ?>
 
-    <div class="stats-grid">
+    <div class="stats-grid student-dashboard-stats">
         <article class="stat-card">
             <div class="stat-top">
                 <span class="stat-label">WEI SCORE SAYA</span>
@@ -545,7 +545,7 @@ echo '<section class="welcome-banner">
                     —
                 <?php endif; ?>
             </div>
-            <div class="stat-foot">
+            <div class="stat-foot stat-foot--wei">
                 <span class="pill <?= e($myWeiStatus['class']) ?>">
                     <?= e($myWeiStatus['label']) ?>
                 </span>
@@ -594,7 +594,7 @@ echo '<section class="welcome-banner">
             </div>
             <div class="stat-foot stat-foot--activity">
                 <div class="activity-indicators">
-                    <span class="pill orange-pill"><?= $myTotalEvents ?> event keseluruhan</span>
+                    <span class="pill orange-pill-soft"><?= $myTotalEvents ?> event keseluruhan</span>
                     <span class="pill orange-pill-soft"><?= $myWeiEligibleEvents ?> memenuhi syarat WEI</span>
                 </div>
                 <div class="activity-meta">
