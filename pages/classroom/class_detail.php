@@ -1412,7 +1412,7 @@ layout_start($class['name'] . ' · Kelas', 'classes');
                 </div>
                 <div class="form-group">
                     <label>Pilih Project Manager (Ketua Kelompok) <span class="text-danger">*</span></label>
-                    <select name="pm_user_id" required>
+                    <select name="pm_user_id" required data-pm-select>
                         <?php if (!$teacher): ?>
                             <option value="<?= e($user['id']) ?>" selected>Diri Saya Sendiri (<?= e($user['name']) ?>)
                             </option>
@@ -1433,12 +1433,17 @@ layout_start($class['name'] . ' · Kelas', 'classes');
                 <?php if ($teacher && count($unassignedStudents) > 0): ?>
                     <div class="form-group">
                         <label>Pilih Anggota Awal Lainnya (Opsional)</label>
-                        <div
-                            style="max-height:140px; overflow-y:auto; border:1px solid #ebebf4; border-radius:8px; padding:8px;">
+                        <div class="modal-choice-list" data-initial-members-list>
                             <?php foreach ($unassignedStudents as $us): ?>
-                                <label style="display:flex; align-items:center; gap:8px; margin-bottom:6px; font-size:12px;">
+                                <label class="modal-choice-item" data-initial-member-item="<?= e($us['user_id']) ?>">
                                     <input type="checkbox" name="initial_members[]" value="<?= e($us['user_id']) ?>">
-                                    <span><?= e($us['name']) ?> (NIM: <?= e($us['nim_nip'] ?: '—') ?>)</span>
+                                    <span class="modal-choice-info">
+                                        <span class="modal-choice-name"><?= e($us['name']) ?></span>
+                                        <span class="modal-choice-meta">
+                                            <span class="modal-choice-pm-tag" hidden>Sudah menjadi PM</span>
+                                            <span class="modal-choice-badge">NIM: <?= e($us['nim_nip'] ?: '—') ?></span>
+                                        </span>
+                                    </span>
                                 </label>
                             <?php endforeach; ?>
                         </div>
@@ -1584,16 +1589,16 @@ layout_start($class['name'] . ' · Kelas', 'classes');
                     </div>
                     <div class="form-group">
                         <label>Kelompok Penerima Tugas <span class="text-danger">*</span></label>
-                        <div style="margin-bottom:8px;">
-                            <label style="margin-right:16px;">
+                        <div class="modal-radio-group">
+                            <label class="modal-radio-card">
                                 <input type="radio" name="target_scope" value="all" checked
                                     onchange="document.getElementById('teamSelectRow').hidden = true;">
-                                Semua Kelompok di Kelas (<?= $totalTeams ?> kelompok)
+                                <span>Semua Kelompok di Kelas (<?= $totalTeams ?> kelompok)</span>
                             </label>
-                            <label>
+                            <label class="modal-radio-card">
                                 <input type="radio" name="target_scope" value="single"
                                     onchange="document.getElementById('teamSelectRow').hidden = false;">
-                                Kelompok Tertentu
+                                <span>Kelompok Tertentu</span>
                             </label>
                         </div>
                         <div id="teamSelectRow" hidden>

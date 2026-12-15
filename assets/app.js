@@ -1204,3 +1204,44 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 });
+
+// Class Detail: Sync Project Manager select with Initial Members checklist
+document.addEventListener("DOMContentLoaded", () => {
+  const pmSelects = Array.from(document.querySelectorAll("[data-pm-select]"));
+  pmSelects.forEach((selectEl) => {
+    const form = selectEl.closest("form");
+    if (!form) return;
+    const memberItems = Array.from(form.querySelectorAll("[data-initial-member-item]"));
+    if (memberItems.length === 0) return;
+
+    const syncPmWithMembers = () => {
+      const selectedPmId = (selectEl.value || "").trim().toLowerCase();
+      memberItems.forEach((item) => {
+        const itemId = (item.getAttribute("data-initial-member-item") || "").trim().toLowerCase();
+        const checkbox = item.querySelector('input[type="checkbox"]');
+        const pmTag = item.querySelector(".modal-choice-pm-tag");
+        const isPm = selectedPmId !== "" && itemId === selectedPmId;
+
+        item.classList.toggle("is-disabled", isPm);
+        if (checkbox) {
+          if (isPm) {
+            checkbox.checked = false;
+            checkbox.disabled = true;
+          } else {
+            checkbox.disabled = false;
+          }
+        }
+        if (pmTag) {
+          if (isPm) {
+            pmTag.removeAttribute("hidden");
+          } else {
+            pmTag.setAttribute("hidden", "");
+          }
+        }
+      });
+    };
+
+    selectEl.addEventListener("change", syncPmWithMembers);
+    syncPmWithMembers();
+  });
+});

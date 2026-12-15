@@ -1309,6 +1309,120 @@ function fs_github_insert_telemetry_row(PDO $pdo, array $row): int
     return $stmt->rowCount();
 }
 
+/**
+ * Re-attribute existing unattributed GitHub telemetry_logs rows for a task
+ * once the author has linked an active GitHub account in FairShare.
+ * Preserves raw_delta and _fairshare_validation_v2 metadata.
+ */
+function fs_github_reattribute_unattributed_events(
+    PDO $pdo,
+    string $taskId,
+    array $taskContext,
+    ?callable $authorResolver = null,
+    ?callable $validator = null
+): int {
+    if (!valid_uuid($taskId)) {
+        return 0;
+    }
+
+    require_once FS_ROOT . '/includes/telemetry_validator.php';
+
+    $resolveAuthor = $authorResolver ?? static fn(string $gid): ?string => fs_github_resolve_verified_user_id($pdo, $gid);
+    $validateEvent = $validator ?? static fn(array $event, array $ctx): array => fs_validate_telemetry_event($event, $ctx, $pdo);
+
+    $stmt = $pdo->prepare(<<<'SQL'
+        SELECT id::text AS id, external_id, activity_timestamp::text AS activity_timestamp, raw_delta, metadata::text AS metadata_json
+        FROM public.telemetry_logs
+        WHERE task_id = CAST(:task_id AS UUID)
+          AND source = 'github'
+          AND user_id IS NULL
+        ORDER BY activity_timestamp ASC
+    SQL);
+    $stmt->execute(['task_id' => $taskId]);
+    $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    if (!$rows) {
+        return 0;
+    }
+
+    $updStmt = $pdo->prepare(<<<'SQL'
+        UPDATE public.telemetry_logs
+        SET user_id = CAST(:user_id AS UUID),
+            filtered_delta = :filtered_delta,
+            metadata = CAST(:metadata AS JSONB)
+        WHERE id = CAST(:id AS UUID)
+          AND user_id IS NULL
+    SQL);
+
+    $reattributed = 0;
+    $resolvedCache = [];
+
+    foreach ($rows as $row) {
+        $meta = json_decode((string) ($row['metadata_json'] ?? '{}'), true);
+        if (!is_array($meta)) {
+            $meta = [];
+        }
+
+        $rawAuthorId = $meta['github_user_id'] ?? ($meta['author']['id'] ?? null);
+        if ($rawAuthorId === null || trim((string) $rawAuthorId) === '') {
+            continue;
+        }
+        $normalizedAuthorId = fs_github_normalize_user_id($rawAuthorId);
+        if ($normalizedAuthorId === '') {
+            continue;
+        }
+
+        if (!array_key_exists($normalizedAuthorId, $resolvedCache)) {
+            $resolvedCache[$normalizedAuthorId] = $resolveAuthor($normalizedAuthorId);
+        }
+        $userId = $resolvedCache[$normalizedAuthorId];
+        if (!is_string($userId) || !valid_uuid($userId)) {
+            continue;
+        }
+
+        $activityTimestamp = fs_normalize_timestamp_to_utc((string) ($row['activity_timestamp'] ?? ''));
+        if ($activityTimestamp === null) {
+            continue;
+        }
+
+        $event = [
+            'source' => 'github',
+            'external_id' => (string) ($row['external_id'] ?? ''),
+            'task_id' => (string) ($taskContext['task_id'] ?? $taskId),
+            'group_id' => (string) ($taskContext['group_id'] ?? ''),
+            'user_id' => $userId,
+            'action_type' => 'edit',
+            'activity_timestamp' => $activityTimestamp,
+            'raw_delta' => (float) ($row['raw_delta'] ?? 1.0),
+            'actor_attributed' => true,
+            'is_current_user' => true,
+            'attribution_method' => 'github_app_numeric_id_reattributed',
+        ];
+        $validation = $validateEvent($event, $taskContext);
+
+        $meta['validation_status'] = $validation['validation_status'];
+        $meta['validation_reason'] = $validation['validation_reason'];
+        $meta['reason_description'] = $validation['reason_description'];
+        $meta['validation_version'] = $validation['validation_version'];
+        $meta['validated_at'] = $validation['validated_at'];
+        $meta['actor_attributed'] = $validation['actor_attributed'];
+        $meta['attribution_method'] = $validation['attribution_method'];
+        $meta['github_user_id'] = $normalizedAuthorId;
+        $meta['reattributed_at'] = gmdate('Y-m-d\TH:i:s\Z');
+
+        $updStmt->execute([
+            'user_id' => $userId,
+            'filtered_delta' => (float) $validation['filtered_delta'],
+            'metadata' => json_encode($meta, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+            'id' => (string) $row['id'],
+        ]);
+        if ($updStmt->rowCount() > 0) {
+            $reattributed++;
+        }
+    }
+
+    return $reattributed;
+}
+
 function fs_github_link_task_repository(PDO $pdo, string $taskId, ?callable $transport = null): array
 {
     if (!valid_uuid($taskId)) {
@@ -1549,6 +1663,7 @@ function fs_github_sync_task(string $taskId, ?PDO $pdo = null, ?callable $transp
                 null,
                 $detailFetcher
             );
+            $result['reattributed'] = fs_github_reattribute_unattributed_events($pdo, $taskId, $taskContext);
         } finally {
             unset($token);
         }
@@ -2102,6 +2217,7 @@ function fs_github_backfill_task(
                 $detailFetcher,
                 $safeBatch
             );
+            $stats['reattributed'] = fs_github_reattribute_unattributed_events($pdo, $taskId, $taskContext);
         } finally {
             unset($token);
         }
@@ -2123,6 +2239,7 @@ function fs_github_backfill_task(
             'inserted' => $cumInserted + (int) $stats['inserted'],
             'skipped_duplicates' => $cumSkipped + (int) $stats['skipped_duplicates'],
             'unattributed' => $cumUnattr + (int) $stats['unattributed'],
+            'reattributed' => (int) ($stats['reattributed'] ?? 0),
             'enriched_v2' => $cumEnriched + (int) $stats['enriched_v2'],
             'retry_after_at' => null,
             'error_code' => null,
@@ -2167,6 +2284,7 @@ function fs_github_backfill_task(
             'inserted' => 0,
             'valid' => 0,
             'unattributed' => 0,
+            'reattributed' => 0,
             'skipped_duplicates' => 0,
             'enriched_v2' => 0,
             'detail_fetches' => 0,
