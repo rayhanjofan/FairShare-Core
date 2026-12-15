@@ -11651,6 +11651,199 @@ tbody tr:hover .sticky-col {
 }
 
 /* ==========================================================================
+   KELAS SAYA — BADGE "DOSEN PENGAMPU" DARK MODE REFINEMENT
+   Scoped strictly to .classes-list-panel .class-card-header .status-badge.good
+   Light Mode untouched; inset ring preserves exact width/height/padding/radius
+   ========================================================================== */
+:root[data-theme="dark"] .classes-list-panel .class-card-header .status-badge.good {
+  background: var(--task-done-bg);
+  color: var(--task-done-text);
+  box-shadow: inset 0 0 0 1px var(--task-done-border);
+}
+
+/* ==========================================================================
+   KELAS SAYA (DETAIL KELAS) — DARK MODE BADGES & TEAM CODE REFINEMENT
+   Scoped strictly to class_detail.php containers; Light Mode 100% preserved
+   ========================================================================== */
+
+/* 1. Header Kelas: Badge Semester (e.g. Semester Ganjil) */
+:root[data-theme="dark"] .class-hero-badge .pill.purple {
+  background: var(--classes-badge-bg);
+  color: var(--classes-badge-text);
+  box-shadow: inset 0 0 0 1px var(--classes-badge-border);
+}
+
+/* 2. Header Kelas: Badge Durasi (e.g. 18 Minggu) */
+:root[data-theme="dark"] .class-hero-badge .pill.blue-pill {
+  background: var(--task-progress-bg);
+  color: var(--task-progress-text);
+  box-shadow: inset 0 0 0 1px var(--task-progress-border);
+}
+
+/* 3. Tab Kelompok & Tim: Badge Kode Tim (dinamis seluruh kelompok) */
+:root[data-theme="dark"] .team-invite-pill {
+  background: var(--classes-badge-bg);
+  border-color: var(--classes-badge-border);
+  color: #d8d2ff;
+}
+
+:root[data-theme="dark"] .team-invite-pill b {
+  color: #f8fafc;
+}
+
+:root[data-theme="dark"] .team-invite-pill .icon-btn.small {
+  background: #1b1736;
+  border-color: var(--classes-badge-border);
+  color: #e8e4ff;
+}
+
+:root[data-theme="dark"] .team-invite-pill .icon-btn.small:hover {
+  background: #342c5c;
+  color: #ffffff;
+}
+
+/* 4. Tab Mahasiswa: Badge Jumlah Mahasiswa (e.g. 2 mahasiswa) */
+:root[data-theme="dark"] #tabStudents .panel-heading .counter {
+  background: var(--classes-badge-bg);
+  color: var(--classes-badge-text);
+  box-shadow: inset 0 0 0 1px var(--classes-badge-border);
+}
+
+/* 5. Tab Mahasiswa: Badge Status Kelompok (semua variasi: anggota, PM, belum ada kelompok) */
+:root[data-theme="dark"] #tabStudents .status-badge.good {
+  background: var(--task-done-bg);
+  color: var(--task-done-text);
+  box-shadow: inset 0 0 0 1px var(--task-done-border);
+}
+
+:root[data-theme="dark"] #tabStudents .status-badge.waiting {
+  background: var(--task-review-bg);
+  color: var(--task-review-text);
+  box-shadow: inset 0 0 0 1px var(--task-review-border);
+}
+
+/* 6. Tab Tugas & WBS: Badge Kolom Kelompok */
+:root[data-theme="dark"] #tabTasks .pill.blue-pill {
+  background: var(--task-progress-bg);
+  color: var(--task-progress-text);
+  box-shadow: inset 0 0 0 1px var(--task-progress-border);
+}
+
+/* 7. Tab Tugas & WBS: Badge Kolom Status (4 identitas warna semantik berbeda) */
+:root[data-theme="dark"] #tabTasks .status-badge.good {
+  background: var(--task-done-bg);
+  color: var(--task-done-text);
+  box-shadow: inset 0 0 0 1px var(--task-done-border);
+}
+
+:root[data-theme="dark"] #tabTasks .status-badge.doing {
+  background: var(--task-progress-bg);
+  color: var(--task-progress-text);
+  box-shadow: inset 0 0 0 1px var(--task-progress-border);
+}
+
+:root[data-theme="dark"] #tabTasks .status-badge.review {
+  background: var(--task-review-bg);
+  color: var(--task-review-text);
+  box-shadow: inset 0 0 0 1px var(--task-review-border);
+}
+
+:root[data-theme="dark"] #tabTasks .status-badge.waiting {
+  background: var(--task-todo-bg);
+  color: var(--task-todo-text);
+  box-shadow: inset 0 0 0 1px var(--task-todo-border);
+}
+
+/* ==========================================================================
+   MONITORING & AUDIT (classroom.php) — FILTER KELAS & OVERVIEW BADGES
+   Light Mode preserved 100%; Dark Mode adapts via FairShare semantic tokens
+   ========================================================================== */
+.monitoring-filter-panel {
+  margin-bottom: 24px;
+  padding: 14px 20px;
+  background: #ffffff;
+  border-radius: 12px;
+  border: 1px solid #ebebf4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.monitoring-filter-group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.monitoring-filter-label {
+  font-weight: 700;
+  color: #5a49db;
+  font-size: 12px;
+}
+
+.monitoring-filter-select {
+  padding: 7px 14px;
+  border-radius: 8px;
+  border: 1px solid #d9d9ec;
+  background: #ffffff;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] .monitoring-filter-panel {
+  background: #191b37;
+  border-color: #272a50;
+  color: #e2e4f5;
+}
+
+:root[data-theme="dark"] .monitoring-filter-label {
+  color: #a99eff;
+}
+
+:root[data-theme="dark"] .monitoring-filter-select {
+  background: #101427;
+  color: #edf0ff;
+  border-color: #3a4160;
+  color-scheme: dark;
+}
+
+/* Badge jumlah kelompok ("3 kelompok") pada Ikhtisar Kinerja & Kontribusi Kelompok */
+:root[data-theme="dark"] .monitoring-overview-panel .panel-heading .counter {
+  background: var(--classes-badge-bg);
+  color: var(--classes-badge-text);
+  box-shadow: inset 0 0 0 1px var(--classes-badge-border);
+}
+
+/* Badge kolom DISTRIBUSI WEI (identitas warna semantik terpisah per status) */
+:root[data-theme="dark"] .monitoring-overview-panel .data-table .status-badge.good {
+  background: var(--task-done-bg);
+  color: var(--task-done-text);
+  box-shadow: inset 0 0 0 1px var(--task-done-border);
+}
+
+:root[data-theme="dark"] .monitoring-overview-panel .data-table .status-badge.waiting {
+  background: var(--task-review-bg);
+  color: var(--task-review-text);
+  box-shadow: inset 0 0 0 1px var(--task-review-border);
+}
+
+:root[data-theme="dark"] .monitoring-overview-panel .data-table .status-badge.doing {
+  background: var(--task-progress-bg);
+  color: var(--task-progress-text);
+  box-shadow: inset 0 0 0 1px var(--task-progress-border);
+}
+
+:root[data-theme="dark"] .monitoring-overview-panel .data-table .status-badge.danger {
+  background: #3a1926;
+  color: #fda4af;
+  box-shadow: inset 0 0 0 1px #6e2b44;
+}
+
+/* ==========================================================================
    GLOBAL MODAL ARCHITECTURE, CHECKBOX/RADIO RESET & CHOICE LISTS
    ========================================================================== */
 .modal-overlay {

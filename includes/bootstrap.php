@@ -1771,7 +1771,7 @@ function layout_start(string $title, string $active = 'dashboard'): void
         return false;
     };
 
-    echo '<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' . e($title) . ' · FairShare</title><script>(function(){try{var t=localStorage.getItem("fairshare-theme");if(t)document.documentElement.dataset.theme=t;}catch(e){}})();</script><link rel="stylesheet" href="assets/style.css?v=19"><script defer src="assets/app.js?v=18"></script></head><body>';
+    echo '<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' . e($title) . ' · FairShare</title><script>(function(){try{var t=localStorage.getItem("fairshare-theme");if(t)document.documentElement.dataset.theme=t;}catch(e){}})();</script><link rel="stylesheet" href="assets/style.css?v=22"><script defer src="assets/app.js?v=18"></script></head><body>';
     echo '<aside class="sidebar" id="sidebar"><a class="brand" href="dashboard.php"><span class="brand-mark brand-logo"><img src="assets/fairshare-logo.svg" alt=""></span><span>FairShare<small>COLLABORATION INTELLIGENCE</small></span></a><div class="nav-caption">WORKSPACE</div><nav class="nav">';
     foreach ($workspaceNav as $key => $item) {
         $activeClass = $isItemActive($key) ? 'active' : '';
@@ -1942,8 +1942,8 @@ function format_date(string $date): string
 function monitoring_tabs(string $activeTab = 'classroom'): string
 {
     $tabs = [
-        'classroom' => ['▤', 'Monitoring Kelas', 'classroom.php'],
-        'audit'     => ['⌁', 'Audit & Telemetry', 'audit.php'],
+        'classroom' => ['🗓️', 'Monitoring Kelas', 'classroom.php'],
+        'audit'     => ['⚖️', 'Audit & Telemetry', 'audit.php'],
         'reports'   => ['📄', 'Laporan Audit', 'reports.php'],
     ];
 

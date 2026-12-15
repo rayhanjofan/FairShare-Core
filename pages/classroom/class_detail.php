@@ -873,17 +873,17 @@ layout_start($class['name'] . ' · Kelas', 'classes');
 <!-- NAVIGASI TAB KELAS -->
 <div class="class-tabs" id="classTabs">
     <button class="class-tab-btn active" type="button" data-tab-target="tabTeams">
-        ♧ Kelompok & Tim (<?= $totalTeams ?>)
+        🏫 Kelompok & Tim (<?= $totalTeams ?>)
     </button>
     <button class="class-tab-btn" type="button" data-tab-target="tabStudents">
         👥 Mahasiswa (<?= $totalStudents ?>)
     </button>
     <button class="class-tab-btn" type="button" data-tab-target="tabTasks">
-        ☷ Tugas & WBS (<?= $totalTasks ?>)
+        📝 Tugas & WBS (<?= $totalTasks ?>)
     </button>
     <?php if ($teacher): ?>
         <button class="class-tab-btn" type="button" data-tab-target="tabMonitoring">
-            ◈ Monitoring Kelas
+            📊 Monitoring Kelas
         </button>
     <?php endif; ?>
 </div>

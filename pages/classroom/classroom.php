@@ -90,11 +90,11 @@ page_heading(
 echo monitoring_tabs('classroom');
 ?>
 
-<div class="filter-panel" style="margin-bottom: 24px; padding: 14px 20px; background: #fff; border-radius: 12px; border: 1px solid #ebebf4; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;">
-    <div style="display: flex; align-items: center; gap: 12px;">
-        <span style="font-weight: 700; color: #5a49db; font-size: 12px;">FILTER KELAS:</span>
+<div class="filter-panel monitoring-filter-panel">
+    <div class="monitoring-filter-group">
+        <span class="monitoring-filter-label">FILTER KELAS:</span>
         <form method="get" id="classFilterForm" style="margin: 0;">
-            <select name="class_id" onchange="document.getElementById('classFilterForm').submit();" style="padding: 7px 14px; border-radius: 8px; border: 1px solid #d9d9ec; font-size: 13px; font-weight: 600;">
+            <select name="class_id" class="monitoring-filter-select" onchange="document.getElementById('classFilterForm').submit();">
                 <option value="">-- Seluruh Kelas Saya (<?= count($overviewClasses) ?> kelas) --</option>
                 <?php foreach ($overviewClasses as $cl): ?>
                     <option value="<?= e($cl['class_id']) ?>" <?= $selectedClassId === $cl['class_id'] ? 'selected' : '' ?>>
@@ -106,7 +106,7 @@ echo monitoring_tabs('classroom');
     </div>
     <div>
         <a class="btn secondary small" href="reports.php<?= $selectedClassId ? '?class_id=' . urlencode($selectedClassId) : '' ?>">
-            ⌁ Buka Laporan Transparansi →
+            🗝️ Buka Laporan Transparansi →
         </a>
     </div>
 </div>
@@ -150,7 +150,7 @@ echo monitoring_tabs('classroom');
     </article>
 </div>
 
-<section class="panel">
+<section class="panel monitoring-overview-panel">
     <div class="panel-heading">
         <div>
             <div class="panel-title">Ikhtisar Kinerja & Kontribusi Kelompok</div>
