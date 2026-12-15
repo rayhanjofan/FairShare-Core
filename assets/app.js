@@ -1,9 +1,10 @@
 document.addEventListener("DOMContentLoaded", () => {
   const themeButton = document.querySelector("[data-theme-toggle]");
+  const themeChoices = Array.from(document.querySelectorAll("[data-theme-choice]"));
   const applyTheme = (theme) => {
     document.documentElement.dataset.theme = theme;
+    const dark = theme === "dark";
     if (themeButton) {
-      const dark = theme === "dark";
       const icon = themeButton.querySelector(".theme-icon");
       if (icon) {
         icon.innerHTML = dark
@@ -19,6 +20,11 @@ document.addEventListener("DOMContentLoaded", () => {
         dark ? "Aktifkan mode terang" : "Aktifkan mode gelap",
       );
     }
+    themeChoices.forEach((btn) => {
+      const isMatch = btn.getAttribute("data-theme-choice") === theme;
+      btn.classList.toggle("is-active", isMatch);
+      btn.setAttribute("aria-pressed", isMatch ? "true" : "false");
+    });
   };
   let savedTheme = "light";
   try {
@@ -32,6 +38,15 @@ document.addEventListener("DOMContentLoaded", () => {
     try {
       localStorage.setItem("fairshare-theme", next);
     } catch (e) {}
+  });
+  themeChoices.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const next = btn.getAttribute("data-theme-choice") === "dark" ? "dark" : "light";
+      applyTheme(next);
+      try {
+        localStorage.setItem("fairshare-theme", next);
+      } catch (e) {}
+    });
   });
 
   const sidebar = document.getElementById("sidebar");
@@ -331,6 +346,29 @@ function toast(message) {
   trigger.addEventListener("click", (event) => {
     event.stopPropagation();
     setOpen(panel.hidden);
+  });
+
+  trigger.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      if (panel.hidden) setOpen(true);
+      const items = Array.from(panel.querySelectorAll(".profile-item"));
+      if (items.length > 0) {
+        (event.key === "ArrowUp" ? items[items.length - 1] : items[0]).focus();
+      }
+    }
+  });
+
+  panel.addEventListener("keydown", (event) => {
+    const items = Array.from(panel.querySelectorAll(".profile-item"));
+    const idx = items.indexOf(document.activeElement);
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      if (items.length > 0) items[(idx + 1) % items.length]?.focus();
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      if (items.length > 0) items[(idx - 1 + items.length) % items.length]?.focus();
+    }
   });
 
   // When notification opens, close profile menu

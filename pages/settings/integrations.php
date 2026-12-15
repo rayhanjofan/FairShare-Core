@@ -137,272 +137,290 @@ $githubOnboarding = [
 }
 
 layout_start('Koneksi', 'integrations');
-page_heading('AKUN / KONEKSI', 'Koneksi Akun', 'Hubungkan akun eksternal agar FairShare dapat mengaitkan aktivitas dengan identitas anggota yang benar.', '<a class="btn secondary" href="dashboard.php">Kembali ke Dashboard</a>');
+page_heading(
+    'AKUN / KONEKSI',
+    'Koneksi & Integrasi',
+    'Hubungkan akun eksternal agar FairShare dapat memverifikasi identitas dan mencatat kontribusi kolaboratif secara akurat.',
+    '<a class="btn secondary" href="dashboard.php">← Kembali ke Dashboard</a>'
+);
 
 if ($githubError) {
-    echo '<div class="flash error" style="max-width:880px">' . e($githubError) . '</div>';
+    echo '<div class="integ-callout is-danger integ-top-alert" role="alert">' . e($githubError) . '</div>';
 }
 ?>
-<section class="panel" style="max-width:880px">
-  <div class="panel-heading">
-    <div>
-      <div class="panel-title">Koneksi Akun Google</div>
-      <div class="panel-sub">Digunakan untuk memverifikasi dokumen tugas dan merekam audit kontribusi melalui Google Drive Activity API.</div>
-    </div>
-    <span class="status-pill <?= $statusPillClass ?>"><?= $statusLabel ?></span>
-  </div>
 
-  <?php if (!$configured): ?>
-    <div class="flash error">
-      <b>Konfigurasi Google OAuth belum lengkap.</b><br>
-      Pastikan variabel <code>GOOGLE_CLIENT_ID</code>, <code>GOOGLE_CLIENT_SECRET</code>, <code>GOOGLE_REDIRECT_URI</code>, dan <code>APP_ENCRYPTION_KEY</code> terisi pada <code>data/.env</code>.
-    </div>
-  <?php endif; ?>
-
-  <?php if ($integration): ?>
-    <div class="stats-grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:16px 0">
-      <article class="stat-card">
-        <div class="stat-label">AKUN GOOGLE</div>
-        <div class="stat-number" style="font-size:1rem;word-break:break-all"><?= e($integration['provider_email']) ?></div>
-        <div class="stat-foot">Identitas terverifikasi dari Google</div>
-      </article>
-
-      <article class="stat-card">
-        <div class="stat-label">IZIN DRIVE ACTIVITY</div>
-        <div class="stat-number" style="font-size:1rem;color:<?= $hasActivityScope ? 'var(--color-success,#16a34a)' : 'var(--color-warning,#d97706)' ?>">
-          <?= $hasActivityScope ? '✓ Aktif (Audit)' : '⚠ Belum diizinkan' ?>
+<div class="integ-grid">
+  <!-- KARTU 1: GOOGLE DRIVE & DOCS -->
+  <section class="panel integ-card" aria-labelledby="integGoogleTitle">
+    <div class="integ-card-head">
+      <div class="integ-service-id">
+        <div class="integ-logo is-google" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>
         </div>
-        <div class="stat-foot">drive.activity.readonly</div>
-      </article>
-
-      <article class="stat-card">
-        <div class="stat-label">IZIN METADATA DOKUMEN</div>
-        <div class="stat-number" style="font-size:1rem;color:<?= $hasMetadataScope ? 'var(--color-success,#16a34a)' : 'var(--color-warning,#d97706)' ?>">
-          <?= $hasMetadataScope ? '✓ Aktif (Metadata)' : '⚠ Belum diizinkan' ?>
+        <div class="integ-service-text">
+          <h2 id="integGoogleTitle">Google Drive &amp; Docs</h2>
+          <p>Verifikasi dokumen tugas dan pencatatan riwayat edit melalui Google Drive Activity API.</p>
         </div>
-        <div class="stat-foot">drive.metadata.readonly</div>
-      </article>
-
-      <article class="stat-card">
-        <div class="stat-label">TERAKHIR DIPERBARUI</div>
-        <div class="stat-number" style="font-size:1rem"><?= e(format_date((string) $integration['updated_at'])) ?></div>
-        <div class="stat-foot">Credential AES-256-GCM terenkripsi</div>
-      </article>
-    </div>
-
-    <?php if ($needsReauth): ?>
-      <div class="flash error" style="margin-bottom:16px">
-        <b>Perlu Hubungkan Ulang: Otorisasi Google kedaluwarsa atau dicabut.</b><br>
-        Token akses Google Anda tidak lagi berlaku. Hubungkan ulang akun Google Anda agar sinkronisasi aktivitas Google Docs dapat berjalan kembali.<br>
-        <a class="btn primary" href="integrations/google/connect.php" style="margin-top:8px;display:inline-block">Hubungkan Ulang ↗</a>
       </div>
-    <?php elseif (!$hasActivityScope): ?>
-      <div class="flash warning" style="margin-bottom:16px">
-        <b>Perhatian: Izin Google Drive Activity belum diberikan.</b><br>
-        Akun Google Anda telah terhubung, namun Anda tidak mencentang izin aktivitas saat login Google. FairShare tidak dapat membaca riwayat edit dokumen tugas Anda sampai izin ini diberikan.<br>
-        <a class="btn warning" href="integrations/google/connect.php" style="margin-top:8px;display:inline-block">Perbarui Izin Google Drive ↗</a>
+      <span class="status-pill <?= $statusPillClass ?>"><?= e($statusLabel) ?></span>
+    </div>
+
+    <?php if (!$configured): ?>
+      <div class="integ-callout is-danger">
+        <strong>Konfigurasi Google belum tersedia.</strong>
+        <span>Layanan Google OAuth belum aktif pada server ini. Hubungi administrator sistem untuk mengaktifkan koneksi Google.</span>
       </div>
     <?php endif; ?>
 
-    <p class="muted">Setiap anggota kelompok wajib menghubungkan akun Google masing-masing agar aktivitas pengerjaan dokumen yang teridentifikasi dapat diatribusikan ke profil FairShare Anda.</p>
-
-    <div style="display:flex;gap:12px;align-items:center;margin-top:12px">
-      <a class="btn <?= $needsReauth ? 'primary' : 'secondary' ?>" href="integrations/google/connect.php">Hubungkan Ulang<?= $needsReauth ? '' : ' / Refresh Izin' ?> ↗</a>
-      <form method="post" action="integrations/google/disconnect.php" onsubmit="return confirm('Putuskan koneksi akun Google dari FairShare? Token akan dicabut dan dihapus.')">
-        <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
-        <button class="btn danger" type="submit">Putuskan koneksi</button>
-      </form>
-    </div>
-
-  <?php else: ?>
-    <p>Hubungkan akun Google yang digunakan untuk membuka atau mengedit dokumen Google Docs tugas kelompok. FairShare membaca metadata dokumen dan riwayat aktivitas pengerjaan melalui Google Drive Activity API untuk audit kontribusi tim yang adil.</p>
-    <a class="btn primary <?= $configured ? '' : 'disabled' ?>" href="<?= $configured ? 'integrations/google/connect.php' : '#' ?>" <?= $configured ? '' : 'aria-disabled="true" onclick="return false"' ?>>Hubungkan Google ↗</a>
-  <?php endif; ?>
-
-  <div class="flash" style="margin-top:18px">
-    <b>Privasi & Least Privilege:</b> FairShare tidak merekam ketikan per huruf atau isi dokumen pribadi Anda. Sistem hanya membaca event aktivitas (seperti event edit/create, waktu, dan aktor) yang disediakan resmi oleh Google Drive Activity API untuk dokumen yang secara eksplisit dihubungkan ke tugas kelompok.
-  </div>
-</section>
-
-<section class="panel" style="max-width:880px; margin-top:24px;">
-  <div class="panel-heading">
-    <div>
-      <div class="panel-title">Koneksi Akun GitHub</div>
-      <div class="panel-sub">Digunakan untuk mencocokkan riwayat commit dan kontribusi kode pada tugas kolaboratif bertipe GitHub.</div>
-    </div>
-    <span class="status-pill <?= $githubStatusPillClass ?>"><?= $githubStatusLabel ?></span>
-  </div>
-
-  <?php if (!$githubAccountSchemaAvailable): ?>
-    <div class="flash warning" style="margin-top:12px">
-      <b>GitHub App belum diaktifkan.</b> Aktivasi verifikasi dan pemutusan akun memerlukan migration 005. Username GitHub profil lama tetap dapat dibaca dan diperbarui.
-    </div>
-  <?php endif; ?>
-
-  <?php if ($githubUsername !== ''): ?>
-    <div class="stats-grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:16px 0">
-      <article class="stat-card">
-        <div class="stat-label">USERNAME GITHUB</div>
-        <div class="stat-number" style="font-size:1rem;color:var(--color-primary,#6754ef)">@<?= e($githubUsername) ?></div>
-        <div class="stat-foot">Username profil; bukan bukti kepemilikan akun</div>
-      </article>
-
-            <article class="stat-card">
-        <div class="stat-label">STATUS PEMETAAN</div>
-        <div class="stat-number" style="font-size:1rem;color:<?= $githubAccount ? 'var(--color-success,#16a34a)' : 'var(--color-warning,#d97706)' ?>"><?= $githubAccount ? 'Terverifikasi' : ($githubAccountSchemaAvailable ? 'Belum terverifikasi' : 'Fitur belum aktif') ?></div>
-        <div class="stat-foot"><?= $githubAccount ? 'Numeric GitHub ID: ' . e($githubAccount['github_user_id']) : ($githubAccountSchemaAvailable ? 'Username saja tidak digunakan untuk atribusi' : 'Username profil tetap tersimpan') ?></div>
-      </article>
-
-      <article class="stat-card">
-        <div class="stat-label">INSTALASI GITHUB APP</div>
-        <div class="stat-number" style="font-size:1rem;color:<?= $githubActiveInstallations > 0 ? 'var(--color-success,#16a34a)' : 'var(--color-warning,#d97706)' ?>">
-          <?= $githubActiveInstallations > 0 ? $githubActiveInstallations . ' Aktif' : 'Belum Terpasang' ?>
+    <?php if ($integration): ?>
+      <div class="integ-meta-grid">
+        <div class="integ-meta-item">
+          <span class="integ-meta-label">AKUN TERHUBUNG</span>
+          <strong class="integ-meta-val is-wrap"><?= e($integration['provider_email']) ?></strong>
+          <small>Identitas Google terverifikasi</small>
         </div>
-        <div class="stat-foot"><?= $githubAppConfigured ? 'App ID &amp; Private Key siap' : 'Konfigurasi App belum lengkap' ?></div>
-      </article>
+        <div class="integ-meta-item">
+          <span class="integ-meta-label">IZIN AKTIVITAS</span>
+          <strong class="integ-meta-val <?= $hasActivityScope ? 'is-ok' : 'is-warn' ?>">
+            <?= $hasActivityScope ? 'Aktif (Audit)' : 'Belum Diizinkan' ?>
+          </strong>
+          <small><code>drive.activity.readonly</code></small>
+        </div>
+        <div class="integ-meta-item">
+          <span class="integ-meta-label">IZIN METADATA</span>
+          <strong class="integ-meta-val <?= $hasMetadataScope ? 'is-ok' : 'is-warn' ?>">
+            <?= $hasMetadataScope ? 'Aktif (Metadata)' : 'Belum Diizinkan' ?>
+          </strong>
+          <small><code>drive.metadata.readonly</code></small>
+        </div>
+        <div class="integ-meta-item">
+          <span class="integ-meta-label">DIPERBARUI</span>
+          <strong class="integ-meta-val"><?= e(format_date((string) $integration['updated_at'])) ?></strong>
+          <small>Kredensial terenkripsi AES-256-GCM</small>
+        </div>
+      </div>
 
-      <article class="stat-card">
-        <div class="stat-label">WEBHOOK / SINKRONISASI</div>
-        <div class="stat-number" style="font-size:1rem;color:<?= ($githubWebhookConfigured && $githubAppConfigured) ? 'var(--color-success,#16a34a)' : 'var(--color-warning,#d97706)' ?>">
-          <?= ($githubWebhookConfigured && $githubAppConfigured) ? 'Siap' : 'Belum Lengkap' ?>
+      <?php if ($needsReauth): ?>
+        <div class="integ-callout is-danger">
+          <strong>Otorisasi Google perlu diperbarui.</strong>
+          <span>Token akses telah kedaluwarsa atau dicabut. Hubungkan ulang akun Google agar sinkronisasi aktivitas Google Docs dapat berjalan kembali.</span>
         </div>
-        <div class="stat-foot"><?= $githubWebhookConfigured ? 'Webhook secret terkonfigurasi' : 'GITHUB_WEBHOOK_SECRET belum diisi' ?></div>
-      </article>
-    </div>
-
-    <div class="flash" style="margin-bottom:16px; background:#f4f3ff; border-color:#e0dcff;">
-      <b>Status:</b> Username profil tersimpan sebagai <b>@<?= e($githubUsername) ?></b>. Username tidak menjadi bukti identitas dan belum menghasilkan sinkronisasi commit.
-    </div>
-    <?php if (!$githubAccount && $githubAccountSchemaAvailable): ?>
-      <form method="post" action="integrations/github/connect.php" style="margin:12px 0;">
-        <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
-        <button class="btn primary" type="submit">Verifikasi dan hubungkan akun GitHub</button>
-      </form>
-    <?php elseif ($githubAccount): ?>
-      <div class="flash" style="margin:12px 0;">Akun terverifikasi: <b>@<?= e($githubAccount['github_login']) ?></b> (ID <?= e($githubAccount['github_user_id']) ?>).</div>
-      <?php if ($githubOnboarding['is_complete']): ?>
-        <div class="flash success" style="margin:12px 0;">
-          <b>Integrasi GitHub Lengkap:</b> GitHub App aktif dengan akses <b>All repositories</b>. Repository tugas GitHub Anda siap disinkronkan.
+      <?php elseif (!$hasActivityScope): ?>
+        <div class="integ-callout is-warning">
+          <strong>Izin Google Drive Activity belum lengkap.</strong>
+          <span>Akun terhubung, namun izin baca riwayat aktivitas belum diberikan sehingga edit dokumen belum dapat diaudit.</span>
         </div>
-        <form method="post" action="integrations/github/install.php" style="margin:10px 0;">
-          <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
-          <button class="btn secondary" type="submit">Kelola / Perbarui Instalasi GitHub App ↗</button>
-        </form>
-      <?php elseif ($githubOnboarding['has_active_installation']): ?>
-        <div class="flash warning" style="margin:12px 0;">
-          <b>Akses Repository Terbatas (Only select repositories):</b> GitHub App sudah terpasang, namun belum memakai <b>All repositories</b>. Klik tombol di bawah lalu pilih <b>All repositories</b> pada halaman resmi GitHub agar seluruh repository tugas dapat dibaca.
-        </div>
-        <form method="post" action="integrations/github/install.php" style="margin:10px 0;">
-          <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
-          <button class="btn primary" type="submit">Perluas Akses ke All repositories ↗</button>
-        </form>
-      <?php else: ?>
-        <div class="flash warning" style="margin:12px 0;">
-          <b>Tahap 2 — Pasang GitHub App:</b> Akun GitHub Anda sudah terverifikasi, tetapi GitHub App belum terpasang pada akun Anda. Klik tombol di bawah, lalu pada halaman resmi GitHub pilih <b>All repositories</b> dan klik <b>Install</b>.
-        </div>
-        <form method="post" action="integrations/github/install.php" style="margin:10px 0;">
-          <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
-          <button class="btn primary" type="submit">Pasang GitHub App (Pilih All repositories) ↗</button>
-        </form>
       <?php endif; ?>
+
+      <div class="integ-actions">
+        <a class="btn <?= ($needsReauth || !$hasActivityScope) ? 'primary' : 'secondary' ?>" href="integrations/google/connect.php">
+          <?= $needsReauth ? 'Hubungkan Ulang' : ($hasActivityScope ? 'Hubungkan Ulang' : 'Perbarui Izin') ?> ↗
+        </a>
+        <form method="post" action="integrations/google/disconnect.php" onsubmit="return confirm('Putuskan koneksi akun Google dari FairShare? Token akses akan dicabut dan dihapus.')">
+          <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+          <button class="btn danger" type="submit">Putuskan Koneksi</button>
+        </form>
+      </div>
     <?php else: ?>
-      <p class="muted">Verifikasi GitHub App baru tersedia setelah migration 005 diterapkan.</p>
+      <p class="integ-body-note">
+        Hubungkan akun Google yang digunakan untuk mengerjakan dokumen Google Docs tugas kelompok agar setiap kontribusi tervalidasi tepat sasaran.
+      </p>
+      <div class="integ-actions">
+        <a class="btn primary <?= $configured ? '' : 'disabled' ?>" href="<?= $configured ? 'integrations/google/connect.php' : '#' ?>" <?= $configured ? '' : 'aria-disabled="true" onclick="return false"' ?>>
+          Hubungkan ↗
+        </a>
+      </div>
     <?php endif; ?>
 
-    <div style="display:flex;gap:12px;align-items:center;margin-top:12px;flex-wrap:wrap;">
-      <button class="btn secondary" type="button" onclick="var el = document.getElementById('editGhForm'); el.hidden = !el.hidden;">Ubah Username GitHub ✎</button>
+    <div class="integ-callout is-info integ-privacy-note">
+      <strong>Privasi &amp; Izin Minimal:</strong>
+      <span>FairShare tidak membaca isi dokumen pribadi maupun merekam ketikan per huruf. Sistem hanya mengambil event aktivitas resmi pada dokumen yang ditautkan ke tugas kelompok.</span>
+    </div>
+  </section>
+
+  <!-- KARTU 2: GITHUB -->
+  <section class="panel integ-card" aria-labelledby="integGithubTitle">
+    <div class="integ-card-head">
+      <div class="integ-service-id">
+        <div class="integ-logo is-github" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg>
+        </div>
+        <div class="integ-service-text">
+          <h2 id="integGithubTitle">GitHub</h2>
+          <p>Verifikasi kepemilikan akun dan pencocokan riwayat commit pada tugas repositori GitHub.</p>
+        </div>
+      </div>
+      <span class="status-pill <?= $githubStatusPillClass ?>"><?= e($githubStatusLabel) ?></span>
+    </div>
+
+    <?php if (!$githubAccountSchemaAvailable): ?>
+      <div class="integ-callout is-warning">
+        <strong>Integrasi GitHub App belum aktif.</strong>
+        <span>Verifikasi akun GitHub belum tersedia pada konfigurasi server saat ini. Username profil tetap dapat disimpan.</span>
+      </div>
+    <?php endif; ?>
+
+    <?php if ($githubUsername !== ''): ?>
+      <div class="integ-meta-grid">
+        <div class="integ-meta-item">
+          <span class="integ-meta-label">USERNAME PROFIL</span>
+          <strong class="integ-meta-val is-accent">@<?= e($githubUsername) ?></strong>
+          <small>Atribut profil; belum memverifikasi kepemilikan</small>
+        </div>
+        <div class="integ-meta-item">
+          <span class="integ-meta-label">VERIFIKASI AKUN</span>
+          <strong class="integ-meta-val <?= $githubAccount ? 'is-ok' : 'is-warn' ?>">
+            <?= $githubAccount ? 'Terverifikasi' : ($githubAccountSchemaAvailable ? 'Belum Terverifikasi' : 'Belum Aktif') ?>
+          </strong>
+          <small><?= $githubAccount ? 'GitHub ID: ' . e($githubAccount['github_user_id']) : 'Memerlukan otorisasi GitHub App' ?></small>
+        </div>
+        <div class="integ-meta-item">
+          <span class="integ-meta-label">GITHUB APP</span>
+          <strong class="integ-meta-val <?= $githubActiveInstallations > 0 ? 'is-ok' : 'is-warn' ?>">
+            <?= $githubActiveInstallations > 0 ? $githubActiveInstallations . ' Instalasi Aktif' : 'Belum Terpasang' ?>
+          </strong>
+          <small><?= $githubAppConfigured ? 'Aplikasi siap digunakan' : 'Konfigurasi server belum lengkap' ?></small>
+        </div>
+        <div class="integ-meta-item">
+          <span class="integ-meta-label">SINKRONISASI WEBHOOK</span>
+          <strong class="integ-meta-val <?= ($githubWebhookConfigured && $githubAppConfigured) ? 'is-ok' : 'is-warn' ?>">
+            <?= ($githubWebhookConfigured && $githubAppConfigured) ? 'Siap' : 'Belum Lengkap' ?>
+          </strong>
+          <small><?= $githubWebhookConfigured ? 'Webhook aktif menerima event' : 'Menunggu konfigurasi webhook' ?></small>
+        </div>
+      </div>
+
+      <?php if (!$githubAccount && $githubAccountSchemaAvailable): ?>
+        <div class="integ-callout is-warning">
+          <strong>Verifikasi identitas diperlukan.</strong>
+          <span>Username <b>@<?= e($githubUsername) ?></b> baru tersimpan sebagai profil. Hubungkan akun GitHub untuk memverifikasi kepemilikan.</span>
+        </div>
+      <?php elseif ($githubAccount): ?>
+        <?php if ($githubOnboarding['is_complete']): ?>
+          <div class="integ-callout is-success">
+            <strong>Koneksi GitHub aktif (@<?= e($githubAccount['github_login']) ?>).</strong>
+            <span>GitHub App terpasang dengan akses penuh ke repositori sehingga commit tugas siap disinkronkan.</span>
+          </div>
+        <?php elseif ($githubOnboarding['has_active_installation']): ?>
+          <div class="integ-callout is-warning">
+            <strong>Akses repositori masih terbatas.</strong>
+            <span>Akun <b>@<?= e($githubAccount['github_login']) ?></b> terverifikasi, namun akses instalasi belum mencakup semua repositori tugas.</span>
+          </div>
+        <?php else: ?>
+          <div class="integ-callout is-warning">
+            <strong>Pasang GitHub App untuk sinkronisasi repositori.</strong>
+            <span>Akun <b>@<?= e($githubAccount['github_login']) ?></b> sudah terverifikasi. Pasang GitHub App agar commit pada repositori tugas dapat tercatat.</span>
+          </div>
+        <?php endif; ?>
+      <?php endif; ?>
+
+      <div class="integ-actions">
+        <?php if (!$githubAccount && $githubAccountSchemaAvailable): ?>
+          <form method="post" action="integrations/github/connect.php">
+            <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+            <button class="btn primary" type="submit">Hubungkan ↗</button>
+          </form>
+        <?php elseif ($githubAccount): ?>
+          <form method="post" action="integrations/github/install.php">
+            <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+            <?php if ($githubOnboarding['is_complete']): ?>
+              <button class="btn secondary" type="submit">Kelola Koneksi ↗</button>
+            <?php elseif ($githubOnboarding['has_active_installation']): ?>
+              <button class="btn primary" type="submit">Perbarui Akses Repositori ↗</button>
+            <?php else: ?>
+              <button class="btn primary" type="submit">Pasang GitHub App ↗</button>
+            <?php endif; ?>
+          </form>
+        <?php endif; ?>
+
+        <button class="btn secondary" type="button" onclick="var el = document.getElementById('editGhForm'); el.hidden = !el.hidden;">Ubah Username</button>
+
+        <?php if ($githubAccountSchemaAvailable): ?>
+          <form method="post" onsubmit="return confirm('Putuskan koneksi akun GitHub dari profil FairShare?')">
+            <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+            <input type="hidden" name="action" value="disconnect_github">
+            <button class="btn danger" type="submit">Putuskan Koneksi</button>
+          </form>
+        <?php endif; ?>
+      </div>
+
+      <form method="post" id="editGhForm" class="integ-inline-form" hidden>
+        <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+        <input type="hidden" name="action" value="save_github">
+        <div class="integ-form-field">
+          <label for="editGithubUsername">Ganti Username GitHub</label>
+          <input id="editGithubUsername" name="github_username" value="<?= e($githubUsername) ?>" required maxlength="100" placeholder="Contoh: octocat">
+        </div>
+        <button class="btn primary small" type="submit">Simpan Perubahan</button>
+      </form>
+    <?php else: ?>
+      <p class="integ-body-note">
+        Simpan username profil atau hubungkan akun GitHub resmi melalui GitHub App agar setiap commit pada tugas kelompok terhubung ke profilmu.
+      </p>
+
+      <form method="post" class="integ-inline-form">
+        <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+        <input type="hidden" name="action" value="save_github">
+        <div class="integ-form-field">
+          <label for="newGithubUsername">Username GitHub <span class="text-danger">*</span></label>
+          <input id="newGithubUsername" name="github_username" placeholder="Contoh: octocat" required maxlength="100">
+          <small>Masukkan username tanpa tanda @ sebagai atribut profil.</small>
+        </div>
+        <div class="integ-actions">
+          <button class="btn secondary" type="submit">Simpan Username</button>
+        </div>
+      </form>
+
       <?php if ($githubAccountSchemaAvailable): ?>
-        <form method="post" onsubmit="return confirm('Putuskan koneksi username GitHub dari profil FairShare?')">
-          <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
-          <input type="hidden" name="action" value="disconnect_github">
-          <button class="btn danger" type="submit">Putuskan koneksi GitHub</button>
-        </form>
+        <div class="integ-actions" style="margin-top:12px;">
+          <form method="post" action="integrations/github/connect.php">
+            <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+            <button class="btn primary" type="submit">Hubungkan ↗</button>
+          </form>
+        </div>
       <?php endif; ?>
-    </div>
-
-    <form method="post" id="editGhForm" hidden style="margin-top:16px;padding:16px;background:var(--bg-subtle,#f8f8fc);border-radius:10px;border:1px solid #ebebf4;max-width:440px;">
-      <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
-      <input type="hidden" name="action" value="save_github">
-      <div style="margin-bottom:10px;">
-        <label style="display:block;font-weight:600;font-size:12px;margin-bottom:6px;">Ganti Username GitHub</label>
-        <input name="github_username" value="<?= e($githubUsername) ?>" required maxlength="100" style="padding:8px 12px;border-radius:8px;border:1px solid #d9d9ec;width:100%;box-sizing:border-box;">
-      </div>
-      <button class="btn primary small" type="submit">Simpan Perubahan</button>
-    </form>
-  <?php else: ?>
-    <p>Username profil GitHub opsional dan belum memverifikasi kepemilikan akun. Verifikasi melalui GitHub App diperlukan sebelum identitas digunakan untuk atribusi.</p>
-
-    <form method="post" style="margin-top:16px;padding:16px;background:var(--bg-subtle,#f8f8fc);border-radius:10px;border:1px solid #ebebf4;max-width:480px;">
-      <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
-      <input type="hidden" name="action" value="save_github">
-      <div style="margin-bottom:12px;">
-        <label style="display:block;font-weight:600;font-size:12px;margin-bottom:6px;">Username GitHub <span class="text-danger">*</span></label>
-        <input name="github_username" placeholder="Contoh: octocat" required maxlength="100" style="padding:8px 12px;border-radius:8px;border:1px solid #d9d9ec;width:100%;box-sizing:border-box;">
-        <small class="muted" style="display:block;margin-top:4px;">Masukkan username GitHub tanpa karakter @. Ini hanya atribut profil dan tidak memverifikasi identitas.</small>
-      </div>
-      <button class="btn primary" type="submit">Hubungkan Akun GitHub ↗</button>
-    </form>
-    <?php if ($githubAccountSchemaAvailable): ?>
-      <form method="post" action="integrations/github/connect.php" style="margin-top:12px;">
-        <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
-        <button class="btn primary" type="submit">Verifikasi dan hubungkan akun GitHub</button>
-      </form>
-    <?php else: ?>
-      <p class="muted">Verifikasi GitHub App dinonaktifkan sampai migration 005 diterapkan.</p>
     <?php endif; ?>
-  <?php endif; ?>
 
-  <div class="flash" style="margin-top:18px">
-    <b>Catatan Transparansi GitHub:</b> Username yang diketik bukan bukti identitas. Atribusi nantinya menggunakan numeric GitHub user ID yang diverifikasi melalui GitHub App.
+    <div class="integ-callout is-info integ-privacy-note">
+      <strong>Atribusi Identitas Terverifikasi:</strong>
+      <span>Username yang diketik tidak dijadikan bukti kepemilikan akun. Atribusi kontribusi menggunakan GitHub User ID numerik yang diverifikasi oleh GitHub App.</span>
+    </div>
+  </section>
+</div>
+
+<!-- PANDUAN RINGKAS & BANTUAN -->
+<section class="panel integ-help-panel" aria-labelledby="integHelpTitle">
+  <div class="panel-heading">
+    <div>
+      <div class="panel-title" id="integHelpTitle">Panduan Koneksi &amp; Pemecahan Masalah</div>
+      <div class="panel-sub">Informasi ringkas mengenai izin akses dan langkah penanganan apabila koneksi gagal.</div>
+    </div>
   </div>
-</section>
 
-<section class="panel" style="max-width:880px">
-  <div class="panel-title">Troubleshooting: Panduan Mengatasi Error 403: access_denied</div>
-  <p class="muted">Jika saat menekan tombol "Hubungkan akun Google" muncul <b>Error 403: access_denied</b> dari Google, periksa checklist konfigurasi berikut di Google Cloud Console:</p>
-  <ul style="line-height:1.7;padding-left:20px">
-    <li>
-      <b>1. Daftarkan Email di Test Users (Wajib untuk status "Testing"):</b><br>
-      Jika status publikasi OAuth consent screen masih <i>Testing</i>, Google memblokir semua akun yang belum didaftarkan.<br>
-      Buka Google Cloud Console &rarr; <b>OAuth consent screen</b> (atau <b>Google Auth Platform &rarr; Audience</b>) &rarr; Bagian <b>Test users</b> &rarr; Klik <b>+ ADD USERS</b> &rarr; Masukkan alamat email Google yang akan digunakan untuk login.
-    </li>
-    <li>
-      <b>2. Status Publishing & Restricted Scopes:</b><br>
-      Scope <code>drive.activity.readonly</code> dan <code>drive.metadata.readonly</code> termasuk dalam <i>Restricted Scopes</i>. Jangan klik "Publish App" sebelum diverifikasi jika aplikasi bersifat publik. Tetap gunakan mode <b>Testing</b> selama proses PBL/pengembangan akademik (maksimal 100 test user).
-    </li>
-    <li>
-      <b>3. Aktifkan API yang Diperlukan di Google Cloud:</b><br>
-      Pastikan kedua API berikut sudah berstatus <b>Enabled</b> pada Google Cloud Project yang sama:<br>
-      &bull; <code>Google Drive API</code> (untuk verifikasi metadata dokumen)<br>
-      &bull; <code>Google Drive Activity API</code> (untuk membaca riwayat edit)
-    </li>
-    <li>
-      <b>4. Kebijakan Organisasi Google Workspace Kampus:</b><br>
-      Jika mahasiswa menggunakan akun email institusi (misal: <code>@mahasiswa.kampus.ac.id</code>), administrator Google Workspace kampus mungkin membatasi aplikasi OAuth luar. Gunakan akun Gmail pribadi yang telah ditambahkan ke Test Users jika akun kampus diblokir.
-    </li>
-    <li>
-      <b>5. Kesamaan Redirect URI:</b><br>
-      Redirect URI yang didaftarkan di Google Cloud Console harus sama persis dengan yang ada di <code>data/.env</code>:<br>
-      <code><?= e(app_env('GOOGLE_REDIRECT_URI', 'http://127.0.0.1:8000/integrations/google/callback.php')) ?></code><br>
-      Jangan menukar antara <code>127.0.0.1</code> dan <code>localhost</code>.
-    </li>
-    <li>
-      <b>6. Masa Berlaku Token Testing (7 Hari):</b><br>
-      Pada aplikasi berstatus Testing, Google secara otomatis menghentikan refresh token setelah 7 hari. Jika status berubah menjadi perlu menghubungkan ulang, cukup klik tombol <b>Hubungkan Ulang</b> di atas.
-    </li>
-  </ul>
-</section>
+  <div class="integ-help-grid">
+    <details class="integ-help-item">
+      <summary>Kendala akses Google (Error 403: access_denied)</summary>
+      <div class="integ-help-body">
+        <ul>
+          <li>Pastikan email Google yang digunakan telah terdaftar sebagai akun uji apabila aplikasi OAuth masih berstatus pengujian.</li>
+          <li>Jika email institusi kampus dibatasi oleh administrator Google Workspace, gunakan akun Gmail pribadi yang telah diizinkan.</li>
+          <li>Pastikan seluruh izin baca dokumen dan aktivitas dicentang saat layar persetujuan Google muncul.</li>
+          <li>Pada aplikasi pengujian, token akses berlaku selama 7 hari; gunakan tombol <b>Hubungkan Ulang</b> jika diminta otorisasi ulang.</li>
+        </ul>
+      </div>
+    </details>
 
-<section class="panel" style="max-width:880px">
-  <div class="panel-title">Alur Kerja Pengerjaan & Audit Tugas</div>
-  <ol style="line-height:1.7;padding-left:20px">
-    <li>Setiap anggota tim menghubungkan akun Google masing-masing pada menu ini.</li>
-    <li>Dosen membuat tugas bertipe <b>Google Docs</b>.</li>
-    <li>Project Manager / Mahasiswa membuat file Google Docs di Google Drive, membagikan dokumen tersebut kepada seluruh anggota kelompoknya, lalu menempelkan link Google Docs di detail tugas FairShare.</li>
-    <li>Anggota kelompok mengerjakan tugas secara aktif di Google Docs menggunakan akun Google yang terhubung.</li>
-    <li>Project Manager atau Dosen menekan tombol <b>Sinkronkan aktivitas Google Docs</b> pada detail tugas.</li>
-    <li>Aktivitas akan tercatat di riwayat telemetry tanpa menduplikasi data antar anggota.</li>
-  </ol>
+    <details class="integ-help-item">
+      <summary>Alur kerja sinkronisasi tugas Google Docs &amp; GitHub</summary>
+      <div class="integ-help-body">
+        <ol>
+          <li>Setiap anggota kelompok menghubungkan akun Google dan/atau GitHub pada halaman ini.</li>
+          <li>Project Manager atau Dosen menautkan dokumen Google Docs atau repositori GitHub ke tugas WBS terkait.</li>
+          <li>Aktivitas yang tercatat akan disinkronkan dan divalidasi secara otomatis tanpa menduplikasi skor antar anggota.</li>
+        </ol>
+      </div>
+    </details>
+  </div>
 </section>
 <?php
 layout_end();
