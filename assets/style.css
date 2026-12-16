@@ -1,4 +1,21 @@
 @import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap");
+
+/* ==========================================================================
+   FAIRSHARE-CORE — ACTIVE STYLESHEET (assets/style.css)
+   Satu-satunya stylesheet aktif yang dimuat oleh seluruh halaman aplikasi.
+   Struktur dokumentasi dibagi menjadi:
+   - BAGIAN 1 — FUNGSI & KOMPONEN GLOBAL (Token, Reset, App Shell, Kartu/KPI,
+     Tombol/Badge, Modal Global, Form & Tabel)
+   - BAGIAN 2 — GAYA SPESIFIK PER HALAMAN (Auth, Dashboard, Kelas, Tim,
+     Detail Tugas & WEI V1, Integrasi, Analitik & Laporan)
+   ========================================================================== */
+
+/* ==========================================================================
+   BAGIAN 1 — FUNGSI & KOMPONEN GLOBAL
+   1.1 Design Tokens & Tema (Light Mode :root & Dark Mode [data-theme="dark"])
+   Variabel warna utama, bayangan, tipografi, dan permukaan tema terang/gelap.
+   (Override Dark Mode lanjutan berada di bagian [data-theme="dark"] di bawah)
+   ========================================================================== */
 :root {
   --navy: #13152c;
   --navy2: #1d2041;
@@ -13,6 +30,12 @@
   --green: #1aa778;
   --shadow: 0 12px 38px rgba(36, 32, 89, 0.055);
 }
+
+/* ==========================================================================
+   BAGIAN 1 — FUNGSI & KOMPONEN GLOBAL
+   1.2 Reset, Tipografi & Utilitas Dasar
+   Box-sizing global, scroll halus, font dasar, tautan, dan transisi elemen interaktif.
+   ========================================================================== */
 * {
   box-sizing: border-box;
 }
@@ -47,6 +70,13 @@ select {
 button {
   cursor: pointer;
 }
+
+/* ==========================================================================
+   BAGIAN 1 — FUNGSI & KOMPONEN GLOBAL
+   1.3 Layout App Shell (Sidebar Navigasi, Topbar & Responsif Mobile)
+   Struktur kerangka utama aplikasi: sidebar navigasi kiri, kartu workspace,
+   topbar, breadcrumb, dan area konten utama (.main-content).
+   ========================================================================== */
 .sidebar {
   position: fixed;
   inset: 0 auto 0 0;
@@ -354,6 +384,12 @@ button {
   margin: 0;
   line-height: 1.6;
 }
+
+/* ==========================================================================
+   BAGIAN 1 — FUNGSI & KOMPONEN GLOBAL
+   1.5 Tombol Aksi & Badge Status (Tombol & Flash Alert)
+   Gaya tombol standar, primary, secondary, danger, serta banner notifikasi .flash.
+   ========================================================================== */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -408,6 +444,12 @@ button {
   color: #b63b54;
   border-color: #f6d9df;
 }
+
+/* ==========================================================================
+   BAGIAN 2 — GAYA SPESIFIK PER HALAMAN (pages/)
+   2.2 Halaman Dashboard (pages/dashboard/) — Banner Sambutan Utama
+   Banner sambutan di bagian atas dashboard dengan animasi orbit & tag status.
+   ========================================================================== */
 .welcome-banner {
   position: relative;
   overflow: hidden;
@@ -506,6 +548,13 @@ button {
   font-size: 7px;
   letter-spacing: 0.12em;
 }
+
+/* ==========================================================================
+   BAGIAN 1 — FUNGSI & KOMPONEN GLOBAL
+   1.4 Kartu, Grid & KPI Ringkasan (serta Pill Status & Panel Konten)
+   Grid statistik 4 kolom, kartu KPI (.stat-card), pill status, progress bar mini,
+   panel konten, chart area, faktor WEI, daftar tugas, dan timeline aktivitas.
+   ========================================================================== */
 .stats-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -934,6 +983,13 @@ button {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   margin-bottom: 18px;
 }
+
+/* ==========================================================================
+   BAGIAN 1 — FUNGSI & KOMPONEN GLOBAL
+   1.7 Kontrol Form, Input & Tabel Dasar
+   Pembungkus tabel (.table-wrap), .data-table, badge status tabel, serta input
+   pencarian dan kontrol formulir dasar.
+   ========================================================================== */
 .table-wrap {
   overflow: auto;
   border: 1px solid #eeeef6;
@@ -1019,6 +1075,13 @@ button {
 .search-form input:focus {
   border-color: #aaa0ff;
 }
+
+/* ==========================================================================
+   BAGIAN 2 — GAYA SPESIFIK PER HALAMAN (pages/)
+   2.4 Halaman Tim & Keanggotaan (pages/teams/teams.php)
+   Layout daftar kelompok, kartu tim (.group-card), tumpukan avatar anggota,
+   dan formulir samping buat/gabung kelompok.
+   ========================================================================== */
 .team-layout {
   display: grid;
   grid-template-columns: minmax(0, 1.5fr) minmax(260px, 0.8fr);
@@ -1135,6 +1198,12 @@ button {
 .side-form .panel-title {
   margin-bottom: 6px;
 }
+
+/* ==========================================================================
+   BAGIAN 2 — GAYA SPESIFIK PER HALAMAN (pages/)
+   2.5 Halaman Detail Tugas & Papan Kanban (pages/tasks/)
+   Filter status tugas, papan Kanban (.task-board), kartu tugas, dan form tambah tugas.
+   ========================================================================== */
 .kanban-filter {
   display: flex;
   align-items: center;
@@ -1291,6 +1360,12 @@ button {
 .field-actions .btn {
   width: 100%;
 }
+
+/* ==========================================================================
+   BAGIAN 2 — GAYA SPESIFIK PER HALAMAN (pages/)
+   2.7 Halaman Analitik & Laporan (pages/analytics/ — Kontribusi & Audit)
+   Grid audit aktivitas, timeline telemetri, serta kartu laporan & metrik kontribusi.
+   ========================================================================== */
 .audit-grid {
   grid-template-columns: minmax(0, 1.4fr) minmax(270px, 0.8fr);
 }
@@ -1332,6 +1407,12 @@ button {
   font-size: 8px;
   color: #a1a4b7;
 }
+
+/* ==========================================================================
+   BAGIAN 2 — GAYA SPESIFIK PER HALAMAN (pages/)
+   2.6 Halaman Koneksi Integrasi (pages/settings/integrations.php — Google OAuth & GitHub App)
+   Kartu koneksi integrasi, logo layanan GitHub & Google, serta status koneksi.
+   ========================================================================== */
 .integration-card {
   display: flex;
   align-items: center;
@@ -1670,6 +1751,13 @@ button {
   opacity: 1;
   transform: none;
 }
+
+/* ==========================================================================
+   BAGIAN 2 — GAYA SPESIFIK PER HALAMAN (pages/)
+   2.1 Halaman Autentikasi (pages/auth/ — Login, Register, OTP & Setup)
+   Tata letak halaman autentikasi, panel cerita & statistik, kartu form login/daftar/OTP,
+   serta halaman setup/healthcheck.
+   ========================================================================== */
 .auth-page {
   min-height: 100vh;
   background: #f7f7fc;
@@ -1972,6 +2060,12 @@ button {
   line-height: 1.8;
   margin-bottom: 22px;
 }
+
+/* ==========================================================================
+   BAGIAN 1 — FUNGSI & KOMPONEN GLOBAL (LANJUTAN)
+   1.3 Responsif Mobile & Tablet (App Shell, Grid & Halaman Autentikasi)
+   Penyesuaian breakpoint 1250px, 980px, 650px, dan 390px untuk sidebar dan konten.
+   ========================================================================== */
 @media (max-width: 1250px) {
   .sidebar {
     width: 225px;
@@ -2311,6 +2405,12 @@ button {
   font-size: 15px;
   line-height: 1;
 }
+
+/* ==========================================================================
+   BAGIAN 1 — FUNGSI & KOMPONEN GLOBAL (LANJUTAN)
+   1.1 Design Tokens & Tema — Dark Mode (:root[data-theme="dark"])
+   Penyesuaian variabel warna dan kontras komponen global untuk mode gelap.
+   ========================================================================== */
 :root[data-theme="dark"] {
   color-scheme: dark;
   --ink: #edf0ff;
@@ -2900,6 +3000,11 @@ button {
 }
 
 
+/* ==========================================================================
+   BAGIAN 2 — GAYA SPESIFIK PER HALAMAN (pages/)
+   2.3 Halaman Kelas & Kelompok (pages/classroom/class_detail.php & classroom.php)
+   Grid kartu kelas, hero banner kelas, tab navigasi kelas, kartu tim, dan modal kelas.
+   ========================================================================== */
 /* ==========================================================================
    FAIRSHARE CLASS & TEAM SYSTEM COMPONENTS
    ========================================================================== */
@@ -11844,6 +11949,12 @@ tbody tr:hover .sticky-col {
 }
 
 /* ==========================================================================
+   BAGIAN 1 — FUNGSI & KOMPONEN GLOBAL (LANJUTAN)
+   1.6 Global Modal Architecture (.modal-overlay, .modal-box, .fs-modal-*)
+   Arsitektur modal dialog global: overlay scroll-safe, box flex, body scrollable,
+   serta reset checkbox/radio dan daftar pilihan di dalam modal.
+   ========================================================================== */
+/* ==========================================================================
    GLOBAL MODAL ARCHITECTURE, CHECKBOX/RADIO RESET & CHOICE LISTS
    ========================================================================== */
 .modal-overlay {
@@ -12078,6 +12189,11 @@ input[type="radio"],
   }
 }
 
+/* ==========================================================================
+   BAGIAN 2 — GAYA SPESIFIK PER HALAMAN (pages/) — LANJUTAN
+   2.4 Halaman Tim & Keanggotaan (pages/teams/teams.php)
+   Kartu tim lanjutan: badge PM, tombol salin kode tim, chip anggota, dan modal keluar/keluarkan anggota.
+   ========================================================================== */
 /* ==========================================================================
    TEAMS & CLASS DETAIL: MEMBER CHIPS, COPY FEEDBACK, CARD FOOTER & MODALS
    ========================================================================== */
@@ -12396,6 +12512,12 @@ input[type="radio"],
   border: 1px solid var(--task-review-border);
 }
 
+/* ==========================================================================
+   BAGIAN 2 — GAYA SPESIFIK PER HALAMAN (pages/) — LANJUTAN
+   2.5 Halaman Detail Tugas & Audit (pages/tasks/task_detail.php)
+   Tabel aktivitas WEI V1, judul commit & short SHA badge, detail collapsible,
+   paginasi tabel, progress bar kontribusi anggota, dan chart tren harian SVG.
+   ========================================================================== */
 /* Task Detail: GitHub Commit Title & Short SHA Badge */
 .v1-act-head {
   display: flex;
