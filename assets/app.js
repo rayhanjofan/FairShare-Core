@@ -1378,4 +1378,120 @@ document.addEventListener("DOMContentLoaded", () => {
       if (m && !m.hidden) m.hidden = true;
     });
   });
+
+  // Daily activity stacked bar chart tooltip (task_detail.php)
+  document.querySelectorAll("[data-trend-chart]").forEach((chartCard) => {
+    const wrap = chartCard.querySelector(".fs-trend-chart-wrap");
+    const tooltip = chartCard.querySelector("[data-trend-tooltip]");
+    const cols = chartCard.querySelectorAll("[data-trend-col]");
+    if (!wrap || !tooltip || !cols.length) return;
+
+    let pinnedCol = null;
+
+    const renderTooltip = (col) => {
+      const dateLabel = col.getAttribute("data-date-label") || "";
+      const totalPts = col.getAttribute("data-total-points") || "0.00";
+      const totalEvs = col.getAttribute("data-total-events") || "0";
+      const metricLabel = col.getAttribute("data-metric-label") || "Filtered Delta";
+      let breakdown = [];
+      try {
+        breakdown = JSON.parse(col.getAttribute("data-breakdown") || "[]");
+      } catch (_err) {
+        breakdown = [];
+      }
+
+      tooltip.textContent = "";
+
+      const head = document.createElement("div");
+      head.className = "fs-trend-tip-head";
+      const titleEl = document.createElement("strong");
+      titleEl.textContent = dateLabel;
+      const sumEl = document.createElement("span");
+      sumEl.textContent = `${totalPts} ${metricLabel} · ${totalEvs} aktivitas`;
+      head.appendChild(titleEl);
+      head.appendChild(sumEl);
+      tooltip.appendChild(head);
+
+      if (Array.isArray(breakdown) && breakdown.length > 0) {
+        const list = document.createElement("div");
+        list.className = "fs-trend-tip-list";
+        breakdown.forEach((item) => {
+          const row = document.createElement("div");
+          row.className = "fs-trend-tip-row";
+
+          const left = document.createElement("span");
+          left.className = "fs-trend-tip-name";
+          const dot = document.createElement("span");
+          dot.className = "fs-color-dot";
+          dot.style.backgroundColor = item.color || "#6355e8";
+          const nameTxt = document.createElement("span");
+          nameTxt.textContent = item.name || "Anggota";
+          left.appendChild(dot);
+          left.appendChild(nameTxt);
+
+          const right = document.createElement("span");
+          right.className = "fs-trend-tip-val";
+          right.textContent = `${item.points} (${item.events} ev)`;
+
+          row.appendChild(left);
+          row.appendChild(right);
+          list.appendChild(row);
+        });
+        tooltip.appendChild(list);
+      }
+
+      cols.forEach((c) => c.classList.toggle("is-active", c === col));
+      tooltip.hidden = false;
+
+      const wrapRect = wrap.getBoundingClientRect();
+      const colRect = col.getBoundingClientRect();
+      const tipW = tooltip.offsetWidth || 220;
+      const centerX = colRect.left - wrapRect.left + colRect.width / 2;
+      const clampedLeft = Math.max(8, Math.min(wrapRect.width - tipW - 8, centerX - tipW / 2));
+      tooltip.style.left = `${clampedLeft}px`;
+    };
+
+    const hideTooltip = () => {
+      tooltip.hidden = true;
+      cols.forEach((c) => c.classList.remove("is-active"));
+    };
+
+    cols.forEach((col) => {
+      col.addEventListener("mouseenter", () => {
+        if (!pinnedCol) renderTooltip(col);
+      });
+      col.addEventListener("focus", () => {
+        renderTooltip(col);
+      });
+      col.addEventListener("mouseleave", () => {
+        if (!pinnedCol) hideTooltip();
+      });
+      col.addEventListener("blur", () => {
+        if (!pinnedCol) hideTooltip();
+      });
+      col.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if (pinnedCol === col) {
+          pinnedCol = null;
+          hideTooltip();
+        } else {
+          pinnedCol = col;
+          renderTooltip(col);
+        }
+      });
+      col.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          col.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        }
+      });
+    });
+
+    document.addEventListener("click", (ev) => {
+      if (pinnedCol && !chartCard.contains(ev.target)) {
+        pinnedCol = null;
+        hideTooltip();
+      }
+    });
+  });
 });

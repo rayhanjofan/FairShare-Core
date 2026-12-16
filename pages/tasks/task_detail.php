@@ -711,6 +711,446 @@ if ($error !== '') {
         ? $requestedAuditMode
         : ($hasV2Query ? 'v2' : 'v1');
     $v2Summary = fs_compute_v2_task_summary($v2MonitorEvents);
+
+    $taskGroup = group_by_id((string) ($task['group_id'] ?? ''));
+    $groupMembersRaw = is_array($taskGroup['members'] ?? null) ? $taskGroup['members'] : [];
+    $memberPalette = [
+        '#6355e8', // Violet
+        '#10b981', // Emerald
+        '#0ea5e9', // Sky Blue
+        '#f59e0b', // Amber
+        '#ec4899', // Pink
+        '#8b5cf6', // Purple
+        '#14b8a6', // Teal
+        '#f97316', // Orange
+    ];
+
+    $memberDirectory = [];
+    foreach ($groupMembersRaw as $mIdx => $gm) {
+        $uid = strtolower(trim((string) ($gm['user_id'] ?? '')));
+        if ($uid === '') {
+            continue;
+        }
+        $mName = trim((string) ($gm['name'] ?? 'Anggota'));
+        if ($mName === '') {
+            $mName = 'Anggota';
+        }
+        $isPm = strtolower(trim((string) ($gm['role_in_group'] ?? ''))) === 'ketua';
+        $memberDirectory[$uid] = [
+            'user_id' => $uid,
+            'name' => $mName,
+            'is_pm' => $isPm,
+            'role_badge' => $isPm ? 'PM' : 'Anggota',
+            'initials' => mb_strtoupper(mb_substr($mName, 0, 2)),
+            'color' => $memberPalette[$mIdx % count($memberPalette)],
+        ];
+    }
+
+    $buildTaskVisualizationData = static function (string $mode) use ($v2MonitorEvents, $memberDirectory): array {
+        $memberStats = [];
+        foreach ($memberDirectory as $uid => $meta) {
+            $memberStats[$uid] = array_merge($meta, [
+                'valid_events' => 0,
+                'total_points' => 0.0,
+                'share_pct' => 0.0,
+            ]);
+        }
+
+        $dailyMap = [];
+        $totalPoints = 0.0;
+        $totalValidEvents = 0;
+
+        foreach ($v2MonitorEvents as $ev) {
+            if ($mode === 'v1') {
+                $status = strtolower(trim((string) ($ev['v1_status'] ?? '')));
+                $points = (float) ($ev['v1_filtered_delta'] ?? 0.0);
+                $isValid = in_array($status, ['valid', 'terverifikasi'], true) && $points > 0.0;
+            } else {
+                $status = strtolower(trim((string) ($ev['v2_status'] ?? '')));
+                $points = (float) ($ev['v2_weight'] ?? 0.0);
+                $isValid = ($status === 'valid') && $points > 0.0;
+            }
+
+            if (!$isValid || !empty($ev['is_unattributed'])) {
+                continue;
+            }
+
+            $uid = strtolower(trim((string) ($ev['user_id'] ?? '')));
+            if ($uid === '' || !isset($memberStats[$uid])) {
+                continue;
+            }
+
+            $memberStats[$uid]['valid_events']++;
+            $memberStats[$uid]['total_points'] += $points;
+            $totalPoints += $points;
+            $totalValidEvents++;
+
+            $dateWib = trim((string) ($ev['activity_date_wib'] ?? ''));
+            if ($dateWib === '' && !empty($ev['activity_timestamp'])) {
+                $dateWib = fs_format_utc_to_jakarta((string) $ev['activity_timestamp'], 'Y-m-d', '');
+            }
+            if ($dateWib === '') {
+                continue;
+            }
+
+            if (!isset($dailyMap[$dateWib])) {
+                $dailyMap[$dateWib] = [
+                    'date' => $dateWib,
+                    'total_points' => 0.0,
+                    'total_events' => 0,
+                    'by_member' => [],
+                ];
+            }
+            if (!isset($dailyMap[$dateWib]['by_member'][$uid])) {
+                $dailyMap[$dateWib]['by_member'][$uid] = [
+                    'points' => 0.0,
+                    'events' => 0,
+                ];
+            }
+            $dailyMap[$dateWib]['total_points'] += $points;
+            $dailyMap[$dateWib]['total_events']++;
+            $dailyMap[$dateWib]['by_member'][$uid]['points'] += $points;
+            $dailyMap[$dateWib]['by_member'][$uid]['events']++;
+        }
+
+        foreach ($memberStats as &$ms) {
+            $ms['share_pct'] = $totalPoints > 0.0
+                ? round(($ms['total_points'] / $totalPoints) * 100.0, 1)
+                : 0.0;
+        }
+        unset($ms);
+
+        uasort($memberStats, static function (array $a, array $b): int {
+            $cmpPts = $b['total_points'] <=> $a['total_points'];
+            if ($cmpPts !== 0) {
+                return $cmpPts;
+            }
+            $cmpPm = ($b['is_pm'] ? 1 : 0) <=> ($a['is_pm'] ? 1 : 0);
+            if ($cmpPm !== 0) {
+                return $cmpPm;
+            }
+            return strcasecmp($a['name'], $b['name']);
+        });
+
+        ksort($dailyMap);
+        $maxDailyPoints = 0.0;
+        foreach ($dailyMap as $dayRow) {
+            if ($dayRow['total_points'] > $maxDailyPoints) {
+                $maxDailyPoints = (float) $dayRow['total_points'];
+            }
+        }
+
+        return [
+            'mode' => $mode,
+            'members' => $memberStats,
+            'daily' => array_values($dailyMap),
+            'total_points' => $totalPoints,
+            'total_valid_events' => $totalValidEvents,
+            'max_daily_points' => $maxDailyPoints,
+        ];
+    };
+
+    $renderContributionProgressCard = static function (array $vizData, int $taskWeight) use ($taskIcon): string {
+        $mode = $vizData['mode'];
+        $isV2 = $mode === 'v2';
+        $members = $vizData['members'];
+        $totalPoints = (float) $vizData['total_points'];
+        $activeContributors = count(array_filter($members, static fn(array $m): bool => $m['total_points'] > 0.0));
+        $totalMembers = count($members);
+        $metricLabel = $isV2 ? 'Bobot V2' : 'Filtered Delta';
+
+        ob_start();
+        ?>
+        <div class="fs-viz-card fs-contrib-card <?= $isV2 ? 'is-v2' : 'is-v1' ?>">
+            <div class="fs-viz-header">
+                <div class="fs-viz-title-wrap">
+                    <div class="fs-viz-title">
+                        <?= $taskIcon('chart-no-axes-combined', 18) ?>
+                        <span>Progress Kontribusi Anggota (Tugas Ini)</span>
+                    </div>
+                    <p class="fs-viz-sub">
+                        Proporsi kontribusi seluruh anggota kelompok pada tugas ini (<?= $isV2 ? 'Evaluasi Shadow V2' : 'Resmi WEI V1 · Bobot ' . $taskWeight . '×' ?>).
+                    </p>
+                </div>
+                <span class="audit-dist-badge <?= $isV2 ? 'is-v2' : 'is-v1' ?>">
+                    <?= $isV2 ? 'Shadow V2 · Eksperimental' : 'WEI V1 · Resmi' ?>
+                </span>
+            </div>
+
+            <?php if ($activeContributors === 1 && $totalMembers > 1): ?>
+                <div class="audit-dist-notice">
+                    <?= $taskIcon('info', 15) ?>
+                    <span>
+                        Saat ini baru <b>1 anggota</b> yang memiliki kontribusi valid tercatat pada tugas ini dari <?= $totalMembers ?> anggota tim. Persentase 100% mencerminkan aktivitas yang sudah masuk, bukan pemerataan akhir tim.
+                    </span>
+                </div>
+            <?php endif; ?>
+
+            <div class="fs-stacked-dist-wrap">
+                <div class="fs-stacked-dist-meta">
+                    <span>Distribusi Proporsi Tim</span>
+                    <span>Total <?= e($metricLabel) ?>: <b><?= number_format($totalPoints, 2) ?></b></span>
+                </div>
+                <div class="fs-stacked-bar" role="img" aria-label="Stacked distribution bar kontribusi anggota">
+                    <?php if ($totalPoints <= 0.0): ?>
+                        <div class="fs-stacked-empty">Belum ada kontribusi valid tercatat</div>
+                    <?php else: ?>
+                        <?php foreach ($members as $m): ?>
+                            <?php if ($m['total_points'] <= 0.0) continue; ?>
+                            <?php $segWidth = max(0.0, min(100.0, ($m['total_points'] / $totalPoints) * 100.0)); ?>
+                            <div class="fs-stacked-seg"
+                                 style="width: <?= number_format($segWidth, 4, '.', '') ?>%; background-color: <?= e($m['color']) ?>;"
+                                 title="<?= e($m['name'] . ' (' . $m['role_badge'] . '): ' . number_format($m['share_pct'], 1) . '% · ' . number_format($m['total_points'], 2) . ' ' . $metricLabel) ?>">
+                            </div>
+                        <?php endforeach; ?>
+                    <?php endif; ?>
+                </div>
+                <?php if ($totalPoints > 0.0): ?>
+                    <div class="fs-stacked-legend">
+                        <?php foreach ($members as $m): ?>
+                            <?php if ($m['total_points'] <= 0.0) continue; ?>
+                            <span class="fs-stacked-legend-item">
+                                <span class="fs-color-dot" style="background-color: <?= e($m['color']) ?>;"></span>
+                                <span><?= e($m['name']) ?></span>
+                                <b><?= number_format((float) $m['share_pct'], 1) ?>%</b>
+                            </span>
+                        <?php endforeach; ?>
+                    </div>
+                <?php endif; ?>
+            </div>
+
+            <?php if (empty($members)): ?>
+                <div class="empty-state">
+                    <b>Belum Ada Anggota Kelompok</b>
+                    <p>Daftar anggota kelompok belum tersedia untuk tugas ini.</p>
+                </div>
+            <?php else: ?>
+                <div class="fs-member-progress-list">
+                    <?php foreach ($members as $m): ?>
+                        <?php $pct = max(0.0, min(100.0, (float) $m['share_pct'])); ?>
+                        <div class="fs-member-progress-row">
+                            <div class="fs-member-progress-top">
+                                <div class="fs-member-identity">
+                                    <span class="fs-member-avatar" style="background-color: <?= e($m['color']) ?>;"><?= e($m['initials']) ?></span>
+                                    <span class="fs-member-name"><?= e($m['name']) ?></span>
+                                    <span class="fs-role-badge <?= $m['is_pm'] ? 'is-pm' : 'is-member' ?>"><?= e($m['role_badge']) ?></span>
+                                </div>
+                                <span class="fs-member-pct"><?= number_format($pct, 1) ?>%</span>
+                            </div>
+                            <div class="fs-member-bar-track" role="progressbar" aria-valuenow="<?= number_format($pct, 1, '.', '') ?>" aria-valuemin="0" aria-valuemax="100" aria-label="Kontribusi <?= e($m['name']) ?>">
+                                <div class="fs-member-bar-fill" style="width: <?= number_format($pct, 2, '.', '') ?>%; background-color: <?= e($m['color']) ?>;"></div>
+                            </div>
+                            <div class="fs-member-progress-foot">
+                                <span><?= (int) $m['valid_events'] ?> aktivitas valid</span>
+                                <span><?= e($metricLabel) ?>: <b><?= number_format((float) $m['total_points'], 2) ?></b></span>
+                            </div>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+            <?php endif; ?>
+        </div>
+        <?php
+        return (string) ob_get_clean();
+    };
+
+    $renderDailyTrendChartCard = static function (array $vizData) use ($taskIcon): string {
+        $mode = $vizData['mode'];
+        $isV2 = $mode === 'v2';
+        $members = $vizData['members'];
+        $daily = $vizData['daily'];
+        $maxDaily = (float) $vizData['max_daily_points'];
+        $metricLabel = $isV2 ? 'Bobot V2' : 'Filtered Delta';
+
+        $formatShortDate = static function (string $ymd): string {
+            $dt = DateTimeImmutable::createFromFormat('Y-m-d', $ymd);
+            if (!$dt) {
+                return $ymd;
+            }
+            $months = [1 => 'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+            return $dt->format('j') . ' ' . ($months[(int) $dt->format('n')] ?? $dt->format('M'));
+        };
+
+        $formatFullDate = static function (string $ymd): string {
+            $dt = DateTimeImmutable::createFromFormat('Y-m-d', $ymd);
+            if (!$dt) {
+                return $ymd;
+            }
+            $months = [1 => 'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+            return $dt->format('j') . ' ' . ($months[(int) $dt->format('n')] ?? $dt->format('M')) . ' ' . $dt->format('Y');
+        };
+
+        $niceMax = 1.0;
+        if ($maxDaily > 0.0) {
+            $magnitude = pow(10, floor(log10($maxDaily)));
+            $normalized = $maxDaily / $magnitude;
+            if ($normalized <= 1.2) {
+                $niceMax = 1.2 * $magnitude;
+            } elseif ($normalized <= 2.0) {
+                $niceMax = 2.0 * $magnitude;
+            } elseif ($normalized <= 5.0) {
+                $niceMax = 5.0 * $magnitude;
+            } else {
+                $niceMax = 10.0 * $magnitude;
+            }
+            if ($niceMax < $maxDaily) {
+                $niceMax = $maxDaily * 1.15;
+            }
+        }
+
+        ob_start();
+        ?>
+        <div class="fs-viz-card fs-trend-card <?= $isV2 ? 'is-v2' : 'is-v1' ?>" data-trend-chart>
+            <div class="fs-viz-header">
+                <div class="fs-viz-title-wrap">
+                    <div class="fs-viz-title">
+                        <?= $taskIcon('activity', 18) ?>
+                        <span>Tren Aktivitas Harian per Anggota</span>
+                    </div>
+                    <p class="fs-viz-sub">
+                        Agregasi harian <?= e($metricLabel) ?> dan jumlah aktivitas valid berdasarkan tanggal WIB (Asia/Jakarta).
+                    </p>
+                </div>
+                <span class="audit-dist-badge <?= $isV2 ? 'is-v2' : 'is-v1' ?>">
+                    <?= count($daily) ?> hari aktif
+                </span>
+            </div>
+
+            <?php if (empty($daily)): ?>
+                <div class="empty-state">
+                    <b>Belum Ada Aktivitas Valid Harian</b>
+                    <p>Grafik tren harian akan muncul otomatis setelah terdapat aktivitas valid pada mode <?= $isV2 ? 'Shadow V2' : 'WEI V1' ?>.</p>
+                </div>
+            <?php else: ?>
+                <?php
+                $dayCount = count($daily);
+                $padLeft = 46;
+                $padRight = 16;
+                $padTop = 16;
+                $padBottom = 34;
+                $colSlot = max(44, min(76, (int) floor(640 / max(1, $dayCount))));
+                $chartInnerW = max(240, $dayCount * $colSlot);
+                $svgW = $padLeft + $chartInnerW + $padRight;
+                $svgH = 224;
+                $plotH = $svgH - $padTop - $padBottom;
+                $barW = min(34, max(18, (int) floor($colSlot * 0.56)));
+                $minScrollW = max(280, $dayCount * 46 + $padLeft + $padRight);
+                ?>
+                <div class="fs-trend-chart-wrap">
+                    <div class="fs-trend-chart-scroll">
+                        <svg class="fs-trend-svg"
+                             viewBox="0 0 <?= $svgW ?> <?= $svgH ?>"
+                             style="min-width: <?= $minScrollW ?>px;"
+                             role="img"
+                             aria-label="Stacked column chart tren aktivitas harian per anggota">
+                            <?php for ($g = 0; $g <= 4; $g++): ?>
+                                <?php
+                                $ratio = $g / 4;
+                                $yPos = $padTop + $plotH - ($ratio * $plotH);
+                                $yVal = $niceMax * $ratio;
+                                $yLabel = $yVal >= 10 ? number_format($yVal, 0) : number_format($yVal, 1);
+                                ?>
+                                <line class="fs-trend-grid <?= $g === 0 ? 'is-baseline' : '' ?>"
+                                      x1="<?= $padLeft ?>" y1="<?= number_format($yPos, 2, '.', '') ?>"
+                                      x2="<?= $svgW - $padRight ?>" y2="<?= number_format($yPos, 2, '.', '') ?>" />
+                                <text class="fs-trend-axis-label is-y"
+                                      x="<?= $padLeft - 8 ?>"
+                                      y="<?= number_format($yPos + 4, 2, '.', '') ?>"
+                                      text-anchor="end"><?= e($yLabel) ?></text>
+                            <?php endfor; ?>
+
+                            <?php foreach ($daily as $dIdx => $day): ?>
+                                <?php
+                                $slotX = $padLeft + ($dIdx * $colSlot);
+                                $xCenter = $slotX + ($colSlot / 2);
+                                $barX = $xCenter - ($barW / 2);
+                                $currentBottomY = $padTop + $plotH;
+                                $breakdown = [];
+
+                                foreach ($members as $uid => $m) {
+                                    $mb = $day['by_member'][$uid] ?? null;
+                                    if (!$mb || (float) $mb['points'] <= 0.0) {
+                                        continue;
+                                    }
+                                    $pts = (float) $mb['points'];
+                                    $evCnt = (int) $mb['events'];
+                                    $segH = ($pts / $niceMax) * $plotH;
+                                    if ($segH > 0.0 && $segH < 2.0) {
+                                        $segH = 2.0;
+                                    }
+                                    $segY = max($padTop, $currentBottomY - $segH);
+                                    $actualH = max(0.0, $currentBottomY - $segY);
+                                    $currentBottomY = $segY;
+
+                                    $breakdown[] = [
+                                        'name' => $m['name'],
+                                        'role' => $m['role_badge'],
+                                        'color' => $m['color'],
+                                        'points' => number_format($pts, 2),
+                                        'events' => $evCnt,
+                                    ];
+                                    ?>
+                                    <rect class="fs-trend-seg"
+                                          x="<?= number_format($barX, 2, '.', '') ?>"
+                                          y="<?= number_format($segY, 2, '.', '') ?>"
+                                          width="<?= $barW ?>"
+                                          height="<?= number_format($actualH, 2, '.', '') ?>"
+                                          rx="2"
+                                          fill="<?= e($m['color']) ?>" />
+                                    <?php
+                                }
+                                $fullDateLabel = $formatFullDate((string) $day['date']) . ' (WIB)';
+                                $shortDateLabel = $formatShortDate((string) $day['date']);
+                                ?>
+                                <text class="fs-trend-axis-label is-x"
+                                      x="<?= number_format($xCenter, 2, '.', '') ?>"
+                                      y="<?= $svgH - 12 ?>"
+                                      text-anchor="middle"><?= e($shortDateLabel) ?></text>
+                                <rect class="fs-trend-hit"
+                                      x="<?= number_format($slotX, 2, '.', '') ?>"
+                                      y="<?= $padTop ?>"
+                                      width="<?= $colSlot ?>"
+                                      height="<?= $plotH ?>"
+                                      rx="4"
+                                      tabindex="0"
+                                      role="button"
+                                      aria-label="<?= e($fullDateLabel . ': ' . number_format((float) $day['total_points'], 2) . ' ' . $metricLabel . ', ' . (int) $day['total_events'] . ' aktivitas valid') ?>"
+                                      data-trend-col
+                                      data-date-label="<?= e($fullDateLabel) ?>"
+                                      data-total-points="<?= number_format((float) $day['total_points'], 2) ?>"
+                                      data-total-events="<?= (int) $day['total_events'] ?>"
+                                      data-metric-label="<?= e($metricLabel) ?>"
+                                      data-breakdown="<?= e((string) json_encode($breakdown, JSON_UNESCAPED_UNICODE)) ?>" />
+                            <?php endforeach; ?>
+                        </svg>
+                    </div>
+                    <div class="fs-trend-tooltip" data-trend-tooltip hidden></div>
+                </div>
+
+                <div class="fs-trend-hint">
+                    Arahkan kursor atau klik/ketuk batang tanggal untuk melihat rincian poin dan aktivitas per anggota.
+                </div>
+
+                <?php if (!empty($members)): ?>
+                    <div class="fs-trend-legend">
+                        <?php foreach ($members as $m): ?>
+                            <span class="fs-trend-legend-item">
+                                <span class="fs-color-dot" style="background-color: <?= e($m['color']) ?>;"></span>
+                                <span><?= e($m['name']) ?></span>
+                                <?php if ($m['is_pm']): ?>
+                                    <span class="fs-role-badge is-pm">PM</span>
+                                <?php endif; ?>
+                            </span>
+                        <?php endforeach; ?>
+                    </div>
+                <?php endif; ?>
+            <?php endif; ?>
+        </div>
+        <?php
+        return (string) ob_get_clean();
+    };
+
+    $v1VizData = $buildTaskVisualizationData('v1');
+    $v2VizData = $buildTaskVisualizationData('v2');
     ?>
 
     <!-- PANEL 3: AUDIT MODE SWITCHER (WEI V1 vs SHADOW V2) -->
@@ -799,52 +1239,9 @@ if ($error !== '') {
                 </article>
             </div>
 
-            <!-- DISTRIBUSI KONTRIBUSI WEI V1 -->
-            <?php if (!empty($taskWei['members'])): ?>
-                <?php
-                $v1ActiveContributors = count(array_filter($taskWei['members'], static fn(array $m): bool => (float) ($m['filtered_delta'] ?? 0) > 0));
-                $v1TotalMembers = count($taskWei['members']);
-                ?>
-                <div class="audit-dist-box">
-                    <div class="audit-dist-header">
-                        <div class="audit-dist-title">
-                            <?= $taskIcon('chart-no-axes-combined', 18) ?>
-                            <span>Distribusi Kontribusi Resmi (WEI V1 · Bobot <?= (int) $taskWei['weight'] ?>×)</span>
-                        </div>
-                        <span class="audit-dist-badge is-v1">Perhitungan Resmi V1</span>
-                    </div>
-                    <?php if ($v1ActiveContributors === 1): ?>
-                        <div class="audit-dist-notice">
-                            <?= $taskIcon('info', 15) ?>
-                            <span>Saat ini baru <b>1 anggota</b> yang memiliki kontribusi valid tercatat pada tugas ini<?= $v1TotalMembers > 1 ? ' dari ' . $v1TotalMembers . ' anggota tim' : '' ?>. Persentase 100% mencerminkan aktivitas yang sudah masuk, bukan pemerataan akhir tim.</span>
-                        </div>
-                    <?php endif; ?>
-                    <div class="audit-dist-grid">
-                        <?php foreach ($taskWei['members'] as $m): ?>
-                            <?php
-                            $pctV1 = (float) ($m['wei_percent'] ?? 0);
-                            $initialsV1 = mb_strtoupper(mb_substr(trim((string) ($m['name'] ?? 'A')), 0, 2));
-                            ?>
-                            <div class="audit-dist-card">
-                                <div class="audit-dist-head">
-                                    <div class="audit-dist-member">
-                                        <span class="audit-dist-avatar"><?= e($initialsV1) ?></span>
-                                        <b><?= e($m['name']) ?></b>
-                                    </div>
-                                    <span class="audit-dist-pct"><?= number_format($pctV1, 1) ?>%</span>
-                                </div>
-                                <div class="mini-progress">
-                                    <span style="width:<?= min(100, max(0, $pctV1)) ?>%;"></span>
-                                </div>
-                                <div class="audit-dist-foot">
-                                    <span>Filtered Delta V1: <b><?= number_format((float) $m['filtered_delta'], 2) ?></b></span>
-                                    <span>Valid V1: <b><?= (int) ($m['valid_events'] ?? 0) ?></b> event</span>
-                                </div>
-                            </div>
-                        <?php endforeach; ?>
-                    </div>
-                </div>
-            <?php endif; ?>
+            <!-- PROGRESS KONTRIBUSI & TREN HARIAN (WEI V1) -->
+            <?= $renderContributionProgressCard($v1VizData, (int) ($task['weight'] ?? 1)) ?>
+            <?= $renderDailyTrendChartCard($v1VizData) ?>
 
             <!-- TABEL KONTRIBUSI ANGGOTA (WEI V1) -->
             <div class="v1-activity-section">
@@ -1218,53 +1615,9 @@ if ($error !== '') {
                 </div>
             </div>
 
-            <!-- DISTRIBUSI BOBOT EVALUASI V2 (DIHITUNG DARI DATASET V2 SAJA) -->
-            <div class="audit-dist-box is-v2">
-                <div class="audit-dist-header">
-                    <div class="audit-dist-title">
-                        <?= $taskIcon('chart-no-axes-combined', 18) ?>
-                        <span>Distribusi Bobot Evaluasi V2 per Kontributor (Total Bobot V2: <?= number_format((float) $v2Summary['total_weight'], 2) ?>)</span>
-                    </div>
-                    <span class="audit-dist-badge is-v2">Evaluasi Eksperimental V2</span>
-                </div>
-                <?php if (empty($v2Summary['members'])): ?>
-                    <p class="muted" style="font-size:12px; margin:4px 0 0;">Belum ada aktivitas yang memenuhi evaluasi Shadow V2 untuk tugas ini.</p>
-                <?php else: ?>
-                    <?php
-                    $v2ActiveContributors = count(array_filter($v2Summary['members'], static fn(array $m): bool => (float) ($m['total_weight'] ?? 0) > 0));
-                    ?>
-                    <?php if ($v2ActiveContributors === 1): ?>
-                        <div class="audit-dist-notice">
-                            <?= $taskIcon('info', 15) ?>
-                            <span>Saat ini baru <b>1 kontributor</b> yang memiliki bobot evaluasi V2 pada tugas ini. Persentase mencerminkan proporsi evaluasi V2 sementara, bukan nilai WEI resmi.</span>
-                        </div>
-                    <?php endif; ?>
-                    <div class="audit-dist-grid">
-                        <?php foreach ($v2Summary['members'] as $m): ?>
-                            <?php
-                            $pctV2 = (float) ($m['share_pct'] ?? 0);
-                            $initialsV2 = mb_strtoupper(mb_substr(trim((string) ($m['name'] ?? 'A')), 0, 2));
-                            ?>
-                            <div class="audit-dist-card">
-                                <div class="audit-dist-head">
-                                    <div class="audit-dist-member">
-                                        <span class="audit-dist-avatar is-mint"><?= e($initialsV2) ?></span>
-                                        <b><?= e($m['name']) ?></b>
-                                    </div>
-                                    <span class="audit-dist-pct is-mint"><?= number_format($pctV2, 1) ?>%</span>
-                                </div>
-                                <div class="mini-progress green-progress">
-                                    <span style="width:<?= min(100, max(0, $pctV2)) ?>%;"></span>
-                                </div>
-                                <div class="audit-dist-foot">
-                                    <span>Bobot Evaluasi V2: <b><?= number_format((float) $m['total_weight'], 2) ?></b></span>
-                                    <span>Valid V2: <b><?= (int) $m['valid_events'] ?></b> event</span>
-                                </div>
-                            </div>
-                        <?php endforeach; ?>
-                    </div>
-                <?php endif; ?>
-            </div>
+            <!-- PROGRESS KONTRIBUSI & TREN HARIAN (SHADOW V2) -->
+            <?= $renderContributionProgressCard($v2VizData, (int) ($task['weight'] ?? 1)) ?>
+            <?= $renderDailyTrendChartCard($v2VizData) ?>
 
             <!-- PANEL 3B: V2 EVENT ACTIVITY MONITOR (SHADOW MODE) -->
             <?= fs_render_v2_event_monitor_panel($v2MonitorEvents, $_GET, $taskId, ['is_truncated' => $v2MonitorData['is_truncated'], 'limit' => $v2MonitorData['limit']]) ?>
