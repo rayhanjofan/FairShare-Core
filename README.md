@@ -87,39 +87,6 @@ FairShare-Core/
 - **PostgreSQL 14+** atau proyek **Supabase** yang telah disiapkan.
 - **Git** untuk manajemen kode sumber.
 
-### Langkah Menjalankan Aplikasi
-
-1. **Clone repositori**
-   ```bash
-   git clone https://github.com/rayhanjofan/FairShare-Core.git
-   cd FairShare-Core
-   ```
-
-2. **Konfigurasi Environment Variables**
-   Salin berkas template `data/.env.example` menjadi `data/.env` lalu isi kredensial lokal Anda (jangan pernah melakukan *commit* pada `data/.env`):
-   ```bash
-   cp data/.env.example data/.env
-   ```
-   Variabel utama yang digunakan aplikasi:
-   - **Database:** `DB_HOST`, `DB_PORT` (`5432`), `DB_DATABASE`, `DB_USER`, `DB_PASSWORD`, `DB_SSLMODE` (`require`)
-   - **Google OAuth & Enkripsi Token:** `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, `APP_ENCRYPTION_KEY`
-   - **GitHub App:** `GITHUB_APP_ID`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`, `GITHUB_APP_REDIRECT_URI`
-   - **Email OTP (Brevo) & Pendaftaran Dosen:** `BREVO_API_KEY`, `BREVO_SENDER_EMAIL`, `BREVO_SENDER_NAME`, `DOSEN_REGISTRATION_CODE`
-
-3. **Inisialisasi Skema & Migrasi Database**
-   Jalankan skema awal (`data/schema.sql`) dan terapkan seluruh berkas migrasi di `database/migrations/` secara berurutan mulai dari `001` hingga `010` (`001_initial_schema.sql`, `001_hierarchical_classes.sql`, `002_repair_group_members_constraints.sql`, `002_smart_assignment_google.sql`, `003_telemetry_validation_and_wei.sql`, `004_standardize_wei_telemetry.sql`, `005_github_app_integration.sql`, `006_harden_fairshare_database_security.sql`, `007_github_app_runtime_permissions.sql`, `008_fix_github_multiuser_linking.sql`, `009_google_oauth_token_health.sql`, `010_github_backfill_cursor.sql`) pada instance PostgreSQL/Supabase Anda.
-
-4. **Menjalankan Server Lokal**
-   Jalankan PHP built-in server dari root repositori (atau arahkan DocumentRoot Apache/Laragon/XAMPP ke folder proyek):
-   ```bash
-   php -S 127.0.0.1:8000 router.php
-   ```
-   Buka `http://127.0.0.1:8000/` di browser, serta verifikasi status koneksi runtime melalui `http://127.0.0.1:8000/healthcheck.php`.
-
-5. **Menjalankan Pengujian Inti (Opsional)**
-   ```bash
-   php tests/WeiContributionEngineTest.php
-   ```
 
 ---
 
@@ -132,7 +99,7 @@ Jurusan Teknologi Informasi — Politeknik Negeri Malang
 
 | Nama Lengkap | NIM | Peran dalam Tim |
 | :--- | :--- | :--- |
-| **Rayhan Jofan Halim** | `254107020230` | Project Manager, Core Architecture, WEI & Shadow V2 Engine, GitHub App Integration, & Security |
-| **Elsa Marthalinda** | `254107020204` | Backend Developer, Google OAuth & Drive Activity Integration, & Testing |
+| **Rayhan Jofan Halim** | `254107020230` | Project Manager, Core Architecture, WEI & Shadow V2 Engine, GitHub App Integration, SecurityBackend Developer, Google OAuth & Drive Activity Integration |
+| **Elsa Marthalinda** | `254107020204` | Dokumentator, UI/UX Designer & Frontend Developer Testing |
 | **Denabil550** *(konfirmasi nama lengkap & NIM)* | `-` | UI/UX Designer & Frontend Developer (Design System, Light/Dark Mode, Dashboard, WBS & Audit UI) |
 | **RezzAja** *(konfirmasi nama lengkap & NIM)* | `-` | Frontend & Application Entrypoints Developer |
